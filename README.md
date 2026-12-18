@@ -1,0 +1,62 @@
+# Couch
+
+A private room for two — video call, synced movie nights and two-player games. No accounts, no ads, no third-party services. One room code, works on phone and desktop (installable as an app).
+
+## Why it doesn't buffer
+
+- **Video call is WebRTC peer-to-peer.** Your streams travel directly between your two devices (UDP), never through the server, so the call is as direct as your internet connection allows. If a call ever stutters, pick *Data saver* quality in the call controls — it caps the bitrate live, no re-connect needed.
+- **Movies are two independent streams.** You upload the file once to the server; each browser downloads its own copy with HTTP range requests (native seek-ahead buffering). Nobody is screen-sharing a compressed video, which is what makes movie nights buffer on other tools.
+- **Sync over WebSocket.** Play/pause/seek/speed events travel in milliseconds, and if one side ever buffers, the other side auto-pauses so you never drift apart.
+
+## Quickstart (local, one command)
+
+Windows: double-click `start.bat`. macOS/Linux: `./start.sh`.
+
+It installs the Python packages, builds the frontend, then serves everything at **http://localhost:8000** — one process, one URL.
+
+## Using it
+
+1. Open the site, enter a name, **Create a room**.
+2. Copy the code or the invite link and send it to your partner.
+3. **Call** — starts automatically; toggle mic/camera, adjust quality, drag your own preview anywhere.
+4. **Movie** — drop an MP4/M4V/WebM/MKV file. Both of you get it instantly, play/pause/seek stays in sync, and your partner appears in a draggable corner bubble over the film.
+5. **Games** — Tic-Tac-Toe, Connect 4 and real-time Pong (first to 5).
+6. **Chat** — text messages always work, even with the camera off.
+
+## Movie files
+
+MP4 with H.264/AAC is the most compatible. Two things worth knowing:
+
+- If the server has `ffmpeg` installed (the Docker image includes it), MP4s with a misplaced `moov` atom are **fixed automatically** on upload (`-movflags +faststart`). Without that fix a browser must download the whole file before it can start playing.
+- Each room's files live in `data/movies/<CODE>/`.
+
+## Deploy to TrueNAS (Docker Compose)
+
+In the TrueNAS UI, add a Custom App and paste:
+
+```yaml
+services:
+  couch:
+    image: couch
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+```
+
+(or just `docker compose up -d --build` in this folder). Open `http://<your-nas-ip>:8000`. For HTTPS, put nginx (or any reverse proxy) in front — it also makes `getUserMedia` happy, which requires a secure context.
+
+## Networking notes
+
+- The server only relays tiny control messages (signals, sync, game moves). Video and movie data never touch it beyond serving the file.
+- WebRTC uses Google's free public STUN servers. This works for the vast majority of home/4G connections. If one of you sits behind a very strict NAT or corporate firewall, peer-to-peer may fail; the fix is a TURN server (e.g. self-hosted coturn on the same box) added to `webrtc.js`.
+- It's a personal two-person app: there is no authentication. Anyone with the room code can join, and a room caps at 2 people. Don't expose it to the open internet without a reverse proxy + HTTPS.
+
+## Development
+
+Terminal 1: `cd backend && uvicorn main:app --reload --port 8000`
+Terminal 2: `cd frontend && npm run dev` → http://localhost:5173 (proxies API/WS to 8000)
+
+Stack: Vue 3 + Vite frontend, FastAPI backend (WebSocket signaling, chunked uploads, range streaming), Docker for deployment.

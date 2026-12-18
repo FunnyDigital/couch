@@ -1,0 +1,119 @@
+import { state, emit, on, off, send } from './store.js'
+
+let pc = null
+let localStream = null
+let making = false
+
+const ICE = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+]
+
+async function start(localEl, remoteEl) {
+  stop()
+  if (!navigator.mediaDevices?.getUserMedia) return { ok: false, reason: 'unsupported' }
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+    })
+  } catch {
+    return { ok: false, reason: 'denied' }
+  }
+  localEl.srcObject = localStream
+  createPC(localEl, remoteEl)
+  return { ok: true }
+}
+
+function createPC(localEl, remoteEl) {
+  if (pc) return
+  pc = new RTCPeerConnection({ iceServers: ICE })
+  for (const t of localStream.getTracks()) pc.addTrack(t, localStream)
+  pc.onicecandidate = (e) => e.candidate && send({ type: 'signal', data: { ice: e.candidate } })
+  pc.ontrack = (e) => {
+    state.remoteStream = e.streams[0]
+    remoteEl.srcObject = e.streams[0]
+    remoteEl.play().catch(() => {})
+  }
+  pc.onconnectionstatechange = () => {
+    state.rtcState = pc?.connectionState || 'new'
+    emit('rtc', state.rtcState)
+  }
+  state.rtcState = 'new'
+  if (state.partnerConnected && state.me?.creator) negotiate()
+}
+
+async function negotiate() {
+  if (!pc || making) return
+  making = true
+  try {
+    const offer = await pc.createOffer()
+    await pc.setLocalDescription(offer)
+    send({ type: 'signal', data: { desc: pc.localDescription } })
+  } catch {}
+  making = false
+}
+
+function handleSignal({ from, data }) {
+  if (!pc || !data) return
+  if (data.desc) {
+    pc.setRemoteDescription(data.desc)
+      .then(() => {
+        if (data.desc.type === 'offer') return negotiate()
+      })
+      .catch(() => {})
+  } else if (data.ice) {
+    pc.addIceCandidate(data.ice).catch(() => {})
+  }
+}
+
+async function setBitrate(mbps) {
+  if (!pc) return
+  const cap = Math.round(mbps * 1e6)
+  for (const s of pc.getSenders()) {
+    const p = s.getParameters()
+    if (p.encodings && p.encodings.length) {
+      p.encodings[0].maxBitrate = cap
+      try {
+        await s.setParameters(p)
+      } catch {}
+    }
+  }
+}
+
+function toggleMic(on) {
+  localStream?.getAudioTracks().forEach((t) => (t.enabled = on))
+}
+
+function toggleCam(on) {
+  localStream?.getVideoTracks().forEach((t) => (t.enabled = on))
+}
+
+function restart(localEl, remoteEl) {
+  if (pc) {
+    pc.onconnectionstatechange = null
+    pc.close()
+    pc = null
+  }
+  state.remoteStream = null
+  createPC(localEl, remoteEl)
+}
+
+function stop() {
+  if (pc) {
+    pc.onconnectionstatechange = null
+    pc.close()
+    pc = null
+  }
+  localStream?.getTracks().forEach((t) => t.stop())
+  localStream = null
+  state.remoteStream = null
+  state.rtcState = 'new'
+}
+
+on('signal', handleSignal)
+on('partner_join', () => {
+  if (state.me?.creator && pc && !making) negotiate()
+})
+
+export default { start, restart, stop, setBitrate, toggleMic, toggleCam }
