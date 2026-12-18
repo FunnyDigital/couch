@@ -3,7 +3,9 @@ services:
     build: .
     container_name: couch
     ports:
-      - "8000:8000"
+      - "4459:4459"
+    environment:
+      - SAN_IP=192.168.1.2
     volumes:
       - ./data:/data
     restart: unless-stopped

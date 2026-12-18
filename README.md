@@ -32,7 +32,7 @@ MP4 with H.264/AAC is the most compatible. Two things worth knowing:
 
 ## Deploy to ZimaOS (one-click)
 
-The image is built automatically by GitHub Actions on every push and published to the free GitHub container registry (`ghcr.io/funnydigital/couch:latest`, both x86 and ARM).
+The image is built automatically by GitHub Actions on every push and published to the free GitHub container registry (`ghcr.io/funnydigital/couch:latest`, both x86 and ARM). The container serves HTTPS on port 4459 with a self-signed certificate it generates on first start — HTTPS is required, because browsers only allow camera/microphone access on secure connections.
 
 In ZimaOS: open **Apps → Custom App** and paste:
 
@@ -42,13 +42,17 @@ services:
   couch:
     image: ghcr.io/funnydigital/couch:latest
     ports:
-      - "8000:8000"
+      - "4459:4459"
+    environment:
+      - SAN_IP=192.168.1.2
     volumes:
       - /DATA/AppData/couch:/data
     restart: unless-stopped
 ```
 
-Install, then open `http://<your-zimaos-ip>:8000`. Movies live in `/DATA/AppData/couch/movies`. For HTTPS, put nginx (or any reverse proxy) in front — it also makes `getUserMedia` happy, which requires a secure context.
+Install, then open **https://192.168.1.2:4459** (use your NAS IP). The first time, each browser warns about the self-signed certificate — choose *Advanced → Proceed* once per device; after that the camera works and the warning is gone. Movies live in `/DATA/AppData/couch/movies`.
+
+Local runs stay plain HTTP: `localhost` is already treated as secure by browsers, so no certificate is needed there.
 
 ## Networking notes
 

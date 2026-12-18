@@ -1,0 +1,2 @@
+- Prefers self-hosted deployments to target ZimaOS (Docker Compose-based Custom App system), not TrueNAS. Confidence: 0.9
+- Wants new projects deployable to ZimaOS as one-click paste-in YAML, ideally with pre-built images in a registry. Confidence: 0.8
