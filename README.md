@@ -30,23 +30,25 @@ MP4 with H.264/AAC is the most compatible. Two things worth knowing:
 - If the server has `ffmpeg` installed (the Docker image includes it), MP4s with a misplaced `moov` atom are **fixed automatically** on upload (`-movflags +faststart`). Without that fix a browser must download the whole file before it can start playing.
 - Each room's files live in `data/movies/<CODE>/`.
 
-## Deploy to TrueNAS (Docker Compose)
+## Deploy to ZimaOS (one-click)
 
-In the TrueNAS UI, add a Custom App and paste:
+The image is built automatically by GitHub Actions on every push and published to the free GitHub container registry (`ghcr.io/funnydigital/couch:latest`, both x86 and ARM).
+
+In ZimaOS: open **Apps → Custom App** and paste:
 
 ```yaml
+name: couch
 services:
   couch:
-    image: couch
-    build: .
+    image: ghcr.io/funnydigital/couch:latest
     ports:
       - "8000:8000"
     volumes:
-      - ./data:/data
+      - /DATA/AppData/couch:/data
     restart: unless-stopped
 ```
 
-(or just `docker compose up -d --build` in this folder). Open `http://<your-nas-ip>:8000`. For HTTPS, put nginx (or any reverse proxy) in front — it also makes `getUserMedia` happy, which requires a secure context.
+Install, then open `http://<your-zimaos-ip>:8000`. Movies live in `/DATA/AppData/couch/movies`. For HTTPS, put nginx (or any reverse proxy) in front — it also makes `getUserMedia` happy, which requires a secure context.
 
 ## Networking notes
 
