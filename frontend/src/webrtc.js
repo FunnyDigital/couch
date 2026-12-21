@@ -3,6 +3,7 @@ import { state, emit, on, send } from './store.js'
 let pc = null
 let localStream = null
 let making = false
+let pendingIce = []
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -57,16 +58,31 @@ async function negotiate(type = 'offer') {
   }
 }
 
-function handleSignal({ from, data }) {
+function handleSignal({ data }) {
   if (!pc || !data) return
+  const peer = pc
   if (data.desc) {
-    pc.setRemoteDescription(data.desc)
-      .then(() => {
+    peer.setRemoteDescription(data.desc)
+      .then(async () => {
+        if (peer !== pc) return
+        const candidates = pendingIce
+        pendingIce = []
+        for (const candidate of candidates) {
+          try {
+            await peer.addIceCandidate(candidate)
+          } catch (e) {
+            console.error('WebRTC ICE candidate failed', e)
+          }
+        }
         if (data.desc.type === 'offer') return negotiate('answer')
       })
       .catch((e) => console.error('WebRTC remote description failed', e))
   } else if (data.ice) {
-    pc.addIceCandidate(data.ice).catch((e) => console.error('WebRTC ICE candidate failed', e))
+    if (!peer.remoteDescription) {
+      pendingIce.push(data.ice)
+      return
+    }
+    peer.addIceCandidate(data.ice).catch((e) => console.error('WebRTC ICE candidate failed', e))
   }
 }
 
@@ -98,6 +114,7 @@ function restart(localEl, remoteEl) {
     pc.close()
     pc = null
   }
+  pendingIce = []
   state.remoteStream = null
   createPC(localEl, remoteEl)
 }
@@ -110,6 +127,7 @@ function stop() {
   }
   localStream?.getTracks().forEach((t) => t.stop())
   localStream = null
+  pendingIce = []
   state.remoteStream = null
   state.rtcState = 'new'
 }
