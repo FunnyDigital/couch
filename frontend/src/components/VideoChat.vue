@@ -92,6 +92,9 @@ onBeforeUnmount(() => {
       <div v-else-if="!state.remoteStream" class="connecting">
         <SvgIcon name="loader" :size="26" class="spin" />
         <span>{{ rtcLabel }}…</span>
+        <small class="rtc-debug">
+          Connection {{ state.rtcState }} · ICE {{ state.iceState }} · SDP {{ state.signalingState }}
+        </small>
       </div>
 
       <div ref="pipEl" class="pip">
@@ -202,6 +205,7 @@ onBeforeUnmount(() => {
   font-size: 14px;
   z-index: 8;
 }
+.rtc-debug { font-size: 11px; font-weight: 400; opacity: 0.75; }
 
 .pip {
   position: absolute;

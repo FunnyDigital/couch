@@ -45,6 +45,14 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def revalidate_app_shell(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return response
+
+
 @app.post("/api/room")
 async def create_room():
     return {"code": manager.create()}

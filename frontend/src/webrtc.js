@@ -46,7 +46,15 @@ function createPC(localEl, remoteEl) {
     state.rtcState = pc?.connectionState || 'new'
     emit('rtc', state.rtcState)
   }
+  pc.oniceconnectionstatechange = () => {
+    state.iceState = pc?.iceConnectionState || 'new'
+  }
+  pc.onsignalingstatechange = () => {
+    state.signalingState = pc?.signalingState || 'stable'
+  }
   state.rtcState = 'new'
+  state.iceState = pc.iceConnectionState
+  state.signalingState = pc.signalingState
   const signals = pendingSignals
   pendingSignals = []
   for (const signal of signals) handleSignal(signal)
@@ -131,6 +139,8 @@ function toggleCam(on) {
 function stop(preservePendingSignals = false) {
   if (pc) {
     pc.onconnectionstatechange = null
+    pc.oniceconnectionstatechange = null
+    pc.onsignalingstatechange = null
     pc.close()
     pc = null
   }
@@ -140,6 +150,8 @@ function stop(preservePendingSignals = false) {
   if (!preservePendingSignals) pendingSignals = []
   state.remoteStream = null
   state.rtcState = 'new'
+  state.iceState = 'new'
+  state.signalingState = 'stable'
 }
 
 on('signal', handleSignal)
