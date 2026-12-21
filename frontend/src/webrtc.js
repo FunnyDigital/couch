@@ -35,11 +35,18 @@ async function start(localEl, remoteEl) {
 function createPC(localEl, remoteEl) {
   if (pc) return
   pc = new RTCPeerConnection({ iceServers: ICE })
+  const peer = pc
+  const incomingStream = new MediaStream()
   for (const t of localStream.getTracks()) pc.addTrack(t, localStream)
   pc.onicecandidate = (e) => e.candidate && send({ type: 'signal', data: { ice: e.candidate } })
   pc.ontrack = (e) => {
-    state.remoteStream = e.streams[0]
-    remoteEl.srcObject = e.streams[0]
+    if (peer !== pc) return
+    if (!incomingStream.getTracks().some((track) => track.id === e.track.id)) {
+      incomingStream.addTrack(e.track)
+    }
+    state.remoteTrackCount = incomingStream.getTracks().length
+    state.remoteStream = incomingStream
+    remoteEl.srcObject = incomingStream
     remoteEl.play().catch(() => {})
   }
   pc.onconnectionstatechange = () => {
@@ -141,6 +148,8 @@ function stop(preservePendingSignals = false) {
     pc.onconnectionstatechange = null
     pc.oniceconnectionstatechange = null
     pc.onsignalingstatechange = null
+    pc.ontrack = null
+    pc.onicecandidate = null
     pc.close()
     pc = null
   }
@@ -149,6 +158,7 @@ function stop(preservePendingSignals = false) {
   pendingIce = []
   if (!preservePendingSignals) pendingSignals = []
   state.remoteStream = null
+  state.remoteTrackCount = 0
   state.rtcState = 'new'
   state.iceState = 'new'
   state.signalingState = 'stable'

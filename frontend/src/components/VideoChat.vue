@@ -94,6 +94,7 @@ onBeforeUnmount(() => {
         <span>{{ rtcLabel }}…</span>
         <small class="rtc-debug">
           Connection {{ state.rtcState }} · ICE {{ state.iceState }} · SDP {{ state.signalingState }}
+          · Tracks {{ state.remoteTrackCount }}
         </small>
       </div>
 

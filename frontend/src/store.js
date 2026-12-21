@@ -13,6 +13,7 @@ export const state = reactive({
   iceState: 'new',
   signalingState: 'stable',
   remoteStream: null,
+  remoteTrackCount: 0,
   clockOffset: 0,
   error: '',
   chat: [],
@@ -73,6 +74,7 @@ export function reset() {
   state.iceState = 'new'
   state.signalingState = 'stable'
   state.chat = []
+  state.remoteTrackCount = 0
   state.unread = 0
   state.error = ''
 }
