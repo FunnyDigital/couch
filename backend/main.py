@@ -233,6 +233,8 @@ async def ws_endpoint(ws: WebSocket, code: str):
         await manager.broadcast(room, {"type": "partner_leave", "name": member["name"]})
 
 
-dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+dist = Path(__file__).resolve().parent / "frontend" / "dist"
+if not dist.exists():
+    dist = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 if dist.exists():
     app.mount("/", StaticFiles(directory=str(dist), html=True), name="spa")
