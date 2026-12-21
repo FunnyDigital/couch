@@ -3,6 +3,7 @@ import { state, emit, on, send } from './store.js'
 let pc = null
 let localStream = null
 let making = false
+let pendingSignals = []
 let pendingIce = []
 
 const ICE = [
@@ -11,7 +12,7 @@ const ICE = [
 ]
 
 async function start(localEl, remoteEl) {
-  stop()
+  stop(true)
   if (!navigator.mediaDevices?.getUserMedia) return { ok: false, reason: 'unsupported' }
   try {
     localStream = await navigator.mediaDevices.getUserMedia({
@@ -41,6 +42,9 @@ function createPC(localEl, remoteEl) {
     emit('rtc', state.rtcState)
   }
   state.rtcState = 'new'
+  const signals = pendingSignals
+  pendingSignals = []
+  for (const signal of signals) handleSignal(signal)
   if (state.partnerConnected && state.me?.creator) negotiate()
 }
 
@@ -59,7 +63,11 @@ async function negotiate(type = 'offer') {
 }
 
 function handleSignal({ data }) {
-  if (!pc || !data) return
+  if (!data) return
+  if (!pc) {
+    pendingSignals.push({ data })
+    return
+  }
   const peer = pc
   if (data.desc) {
     peer.setRemoteDescription(data.desc)
@@ -115,11 +123,12 @@ function restart(localEl, remoteEl) {
     pc = null
   }
   pendingIce = []
+  pendingSignals = []
   state.remoteStream = null
   createPC(localEl, remoteEl)
 }
 
-function stop() {
+function stop(preservePendingSignals = false) {
   if (pc) {
     pc.onconnectionstatechange = null
     pc.close()
@@ -128,6 +137,7 @@ function stop() {
   localStream?.getTracks().forEach((t) => t.stop())
   localStream = null
   pendingIce = []
+  if (!preservePendingSignals) pendingSignals = []
   state.remoteStream = null
   state.rtcState = 'new'
 }
