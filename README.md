@@ -4,7 +4,7 @@ A private room for two — video call, synced movie nights and two-player games.
 
 ## Why it doesn't buffer
 
-- **Video call is WebRTC peer-to-peer.** Your streams travel directly between your two devices (UDP), never through the server, so the call is as direct as your internet connection allows. If a call ever stutters, pick *Data saver* quality in the call controls — it caps the bitrate live, no re-connect needed.
+- **Video call is WebRTC peer-to-peer.** Your streams travel directly between your two devices (UDP), never through the server, so the call is as direct as your internet connection allows. The browser adapts to network conditions below the selected video bitrate cap. Balanced allows up to 2.5 Mbps; HD allows up to 4 Mbps and requests 1080p at 30 fps when the camera supports it. If a call stutters, choose *Data saver* (0.8 Mbps) — it lowers the video cap live without reconnecting.
 - **Movies are two independent streams.** You upload the file once to the server; each browser downloads its own copy with HTTP range requests (native seek-ahead buffering). Nobody is screen-sharing a compressed video, which is what makes movie nights buffer on other tools.
 - **Sync over WebSocket.** Play/pause/seek/speed events travel in milliseconds, and if one side ever buffers, the other side auto-pauses so you never drift apart.
 
@@ -58,6 +58,7 @@ Local runs stay plain HTTP: `localhost` is already treated as secure by browsers
 
 - The server only relays tiny control messages (signals, sync, game moves). Video and movie data never touch it beyond serving the file.
 - WebRTC uses Google's free public STUN servers. This works for the vast majority of home/4G connections. If one of you sits behind a very strict NAT or corporate firewall, peer-to-peer may fail; the fix is a TURN server (e.g. self-hosted coturn on the same box) added to `webrtc.js`.
+- TURN improves the chance of connecting through restrictive networks; it does not make an already-direct call sharper and can add relay latency. An SFU such as LiveKit or mediasoup is more useful if the app later needs group calls and per-viewer adaptive video layers.
 - It's a personal two-person app: there is no authentication. Anyone with the room code can join, and a room caps at 2 people. Don't expose it to the open internet without a reverse proxy + HTTPS.
 
 ## Development

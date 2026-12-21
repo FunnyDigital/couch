@@ -10,7 +10,7 @@ const remoteEl = ref(null)
 const pipEl = ref(null)
 const camOn = ref(true)
 const micOn = ref(true)
-const quality = ref(1.5)
+const quality = ref(2.5)
 const camError = ref('')
 const copied = ref(false)
 
@@ -121,9 +121,9 @@ onBeforeUnmount(() => {
         <label class="quality" title="Video quality — lower it if the call stutters">
           <SvgIcon name="wifi" :size="17" />
           <select v-model="quality" @change="changeQuality">
-            <option :value="0.8">Data saver</option>
-            <option :value="1.5">Balanced</option>
-            <option :value="3">HD</option>
+            <option :value="0.8">Data saver — 0.8 Mbps</option>
+            <option :value="2.5">Balanced — up to 2.5 Mbps</option>
+            <option :value="4">HD — up to 4 Mbps</option>
           </select>
         </label>
         <span class="badge gray" v-if="state.partnerConnected">{{ rtcLabel }}</span>

@@ -17,7 +17,12 @@ async function start(localEl, remoteEl) {
   try {
     localStream = await navigator.mediaDevices.getUserMedia({
       audio: true,
-      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
+      video: {
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        frameRate: { ideal: 30, max: 30 },
+        facingMode: 'user',
+      },
     })
   } catch {
     return { ok: false, reason: 'denied' }
@@ -102,12 +107,15 @@ async function setBitrate(mbps) {
   if (!pc) return
   const cap = Math.round(mbps * 1e6)
   for (const s of pc.getSenders()) {
+    if (s.track?.kind !== 'video') continue
     const p = s.getParameters()
     if (p.encodings && p.encodings.length) {
       p.encodings[0].maxBitrate = cap
       try {
         await s.setParameters(p)
-      } catch {}
+      } catch (e) {
+        console.error('Unable to update WebRTC video bitrate', e)
+      }
     }
   }
 }
