@@ -43,15 +43,18 @@ function createPC(localEl, remoteEl) {
   if (state.partnerConnected && state.me?.creator) negotiate()
 }
 
-async function negotiate() {
+async function negotiate(type = 'offer') {
   if (!pc || making) return
   making = true
   try {
-    const offer = await pc.createOffer()
-    await pc.setLocalDescription(offer)
+    const description = type === 'answer' ? await pc.createAnswer() : await pc.createOffer()
+    await pc.setLocalDescription(description)
     send({ type: 'signal', data: { desc: pc.localDescription } })
-  } catch {}
-  making = false
+  } catch (e) {
+    console.error(`WebRTC ${type} negotiation failed`, e)
+  } finally {
+    making = false
+  }
 }
 
 function handleSignal({ from, data }) {
@@ -59,11 +62,11 @@ function handleSignal({ from, data }) {
   if (data.desc) {
     pc.setRemoteDescription(data.desc)
       .then(() => {
-        if (data.desc.type === 'offer') return negotiate()
+        if (data.desc.type === 'offer') return negotiate('answer')
       })
-      .catch(() => {})
+      .catch((e) => console.error('WebRTC remote description failed', e))
   } else if (data.ice) {
-    pc.addIceCandidate(data.ice).catch(() => {})
+    pc.addIceCandidate(data.ice).catch((e) => console.error('WebRTC ICE candidate failed', e))
   }
 }
 
