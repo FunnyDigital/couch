@@ -94,6 +94,10 @@ function handleSignal({ data }) {
   }
 }
 
+function handlePartnerJoin() {
+  if (pc && state.me?.creator) negotiate()
+}
+
 async function setBitrate(mbps) {
   if (!pc) return
   const cap = Math.round(mbps * 1e6)
@@ -116,18 +120,6 @@ function toggleCam(on) {
   localStream?.getVideoTracks().forEach((t) => (t.enabled = on))
 }
 
-function restart(localEl, remoteEl) {
-  if (pc) {
-    pc.onconnectionstatechange = null
-    pc.close()
-    pc = null
-  }
-  pendingIce = []
-  pendingSignals = []
-  state.remoteStream = null
-  createPC(localEl, remoteEl)
-}
-
 function stop(preservePendingSignals = false) {
   if (pc) {
     pc.onconnectionstatechange = null
@@ -143,5 +135,6 @@ function stop(preservePendingSignals = false) {
 }
 
 on('signal', handleSignal)
+on('partner_join', handlePartnerJoin)
 
-export default { start, restart, stop, setBitrate, toggleMic, toggleCam }
+export default { start, stop, setBitrate, toggleMic, toggleCam }

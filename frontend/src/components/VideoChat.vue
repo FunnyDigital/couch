@@ -13,7 +13,6 @@ const micOn = ref(true)
 const quality = ref(1.5)
 const camError = ref('')
 const copied = ref(false)
-const started = ref(false)
 
 const rtcLabel = computed(() => {
   return (
@@ -29,7 +28,6 @@ const rtcLabel = computed(() => {
 async function init() {
   if (!localEl.value || !remoteEl.value) return
   const r = await webrtc.start(localEl.value, remoteEl.value)
-  started.value = true
   if (!r.ok) {
     camError.value =
       r.reason === 'denied'
@@ -40,17 +38,8 @@ async function init() {
   }
 }
 
-function restartIfUp() {
-  if (started.value && localEl.value && remoteEl.value) {
-    webrtc.restart(localEl.value, remoteEl.value)
-    webrtc.setBitrate(quality.value)
-  }
-}
-
 function onPartnerJoin() {
-  if (!started.value) return
   camError.value = ''
-  restartIfUp()
 }
 
 async function copyCode() {
@@ -69,9 +58,6 @@ onMounted(async () => {
   await nextTick()
   init()
   on('partner_join', onPartnerJoin)
-  on('joined', () => {
-    if (started.value) restartIfUp()
-  })
   nextTick(() => pipEl.value && makeDraggable(pipEl.value))
 })
 
