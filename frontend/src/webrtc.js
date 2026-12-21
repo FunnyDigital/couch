@@ -1,4 +1,4 @@
-import { state, emit, on, off, send } from './store.js'
+import { state, emit, send } from './store.js'
 
 let pc = null
 let localStream = null
@@ -115,8 +115,5 @@ function stop() {
 }
 
 on('signal', handleSignal)
-on('partner_join', () => {
-  if (state.me?.creator && pc && !making) negotiate()
-})
 
 export default { start, restart, stop, setBitrate, toggleMic, toggleCam }
