@@ -8,19 +8,20 @@ const name = ref('')
 const code = ref('')
 const busy = ref(false)
 const error = ref('')
+const inviteLink = ref(false)
 
 onMounted(() => {
   const p = new URLSearchParams(location.search).get('r')
   if (p) {
     code.value = p.toUpperCase()
-    step.value = 2
+    inviteLink.value = true
   }
 })
 
 function next() {
   if (!name.value.trim()) return
   error.value = ''
-  step.value = 1
+  step.value = inviteLink.value ? 2 : 1
 }
 
 async function doCreate() {
@@ -68,15 +69,15 @@ async function doJoin() {
       <div class="brand reveal" style="--d: 0ms">
         <img src="/icon.svg" alt="" class="logo" />
         <span>Couch</span>
-        <span class="private-tag"><span class="dot"></span> YOUR PRIVATE ROOM</span>
+        <span class="private-tag"><span class="dot"></span> A SPACE FOR TWO</span>
       </div>
 
       <Transition name="fade" mode="out-in">
         <div v-if="step === 0" :key="0" class="panel setup-card">
-          <p class="eyebrow reveal" style="--d: 50ms">A little closer, wherever you are</p>
-          <h1 class="reveal" style="--d: 90ms">Make time for <span>together.</span></h1>
+          <p class="eyebrow reveal" style="--d: 50ms">YOUR PRIVATE HANGOUT</p>
+          <h1 class="reveal" style="--d: 90ms">Good nights are<br />better <span>together.</span></h1>
           <p class="sub intro reveal" style="--d: 130ms">
-            Your own cozy corner to watch, talk and play. Just the two of you.
+            Video calls, shared videos and friendly competition. Just the two of you.
           </p>
           <div class="features reveal" style="--d: 170ms" aria-label="What you can do together">
             <div class="feature">
@@ -84,21 +85,21 @@ async function doJoin() {
               <span>Video call</span>
             </div>
             <div class="feature">
-              <span class="feature-icon"><SvgIcon name="film" :size="18" /></span>
-              <span>Movie night</span>
+              <span class="feature-icon"><SvgIcon name="play" :size="18" /></span>
+              <span>Watch together</span>
             </div>
             <div class="feature">
               <span class="feature-icon"><SvgIcon name="gamepad" :size="18" /></span>
               <span>Play games</span>
             </div>
           </div>
-          <label class="field-label reveal" style="--d: 210ms" for="display-name">First, what should we call you?</label>
+          <label class="field-label reveal" style="--d: 210ms" for="display-name">What should we call you?</label>
           <div class="reveal" style="--d: 230ms">
             <input
               id="display-name"
               v-model="name"
               class="input"
-              placeholder="Your name"
+              placeholder="Enter your name"
               maxlength="24"
               autocomplete="nickname"
               autofocus
@@ -135,7 +136,9 @@ async function doJoin() {
 
         <div v-else :key="2" class="panel setup-card">
           <h1 class="reveal" style="--d: 0ms">Join a room</h1>
-          <p class="sub reveal" style="--d: 40ms">Type the 6-letter code your partner shared.</p>
+          <p class="sub reveal" style="--d: 40ms">
+            {{ inviteLink ? 'Your room code is ready. Confirm it to join.' : 'Type the 6-letter code your partner shared.' }}
+          </p>
           <div class="reveal" style="--d: 80ms">
             <input
               v-model="code"
@@ -154,7 +157,7 @@ async function doJoin() {
             <SvgIcon v-if="busy" name="loader" :size="17" class="spin" />
             Join room
           </button>
-          <button class="btn ghost wide reveal" style="--d: 170ms" @click="step = 1">Back</button>
+          <button class="btn ghost wide reveal" style="--d: 170ms" @click="step = inviteLink ? 0 : 1">Back</button>
         </div>
       </Transition>
 
@@ -175,8 +178,9 @@ async function doJoin() {
   justify-content: center;
   padding: calc(32px + var(--safe-t)) 20px calc(32px + var(--safe-b));
   background:
-    radial-gradient(ellipse at 50% 0%, rgba(209, 250, 229, 0.62), transparent 52%),
-    #f6f8f7;
+    radial-gradient(ellipse at 50% 0%, rgba(184, 243, 107, 0.1), transparent 49%),
+    radial-gradient(ellipse at 4% 100%, rgba(115, 92, 255, 0.08), transparent 34%),
+    #0a0c10;
   overflow-y: auto;
 }
 
@@ -187,11 +191,11 @@ async function doJoin() {
   height: 280px;
   border-radius: 50%;
   filter: blur(80px);
-  opacity: 0.24;
+  opacity: 0.17;
   pointer-events: none;
 }
-.glow-top { top: 8%; left: 8%; background: #6ee7b7; }
-.glow-bottom { right: 6%; bottom: 4%; background: #a7f3d0; }
+.glow-top { top: 8%; left: 8%; background: #b8f36b; }
+.glow-bottom { right: 6%; bottom: 4%; background: #8174ff; }
 
 .wrap {
   width: 100%;
@@ -211,16 +215,16 @@ async function doJoin() {
   font-weight: 800;
   letter-spacing: -0.04em;
 }
-.logo { width: 34px; height: 34px; border-radius: 10px; box-shadow: var(--shadow-sm); }
+.logo { width: 36px; height: 36px; border-radius: 11px; box-shadow: 0 0 28px rgba(184, 243, 107, 0.1); }
 .private-tag {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin-left: 5px;
   padding: 6px 9px;
-  border: 1px solid rgba(15, 26, 23, 0.08);
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(18, 22, 30, 0.8);
   color: var(--muted);
   font-size: 9px;
   font-weight: 700;
@@ -231,13 +235,13 @@ async function doJoin() {
 .panel { width: 100%; display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
 .setup-card {
   padding: 34px;
-  border: 1px solid rgba(15, 26, 23, 0.08);
+  border: 1px solid #292f39;
   border-radius: 24px;
-  background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 24px 70px rgba(15, 26, 23, 0.09), 0 2px 8px rgba(15, 26, 23, 0.03);
+  background: rgba(18, 22, 30, 0.91);
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.38), inset 0 1px rgba(255, 255, 255, 0.025);
   backdrop-filter: blur(16px);
 }
-.panel h1 { margin-bottom: 0; font-size: clamp(29px, 7vw, 37px); line-height: 1.12; letter-spacing: -0.045em; }
+.panel h1 { margin-bottom: 0; font-size: clamp(30px, 7vw, 39px); line-height: 1.1; letter-spacing: -0.05em; }
 .panel h1 span { color: var(--acc-dark); }
 .eyebrow {
   color: var(--acc-dark);
@@ -259,10 +263,10 @@ async function doJoin() {
   align-items: center;
   gap: 7px;
   padding: 12px 4px 10px;
-  border: 1px solid #edf1ef;
+  border: 1px solid #252b35;
   border-radius: 14px;
-  background: #fbfcfb;
-  color: #43504b;
+  background: #171b24;
+  color: #c7ccd4;
   font-size: 11px;
   font-weight: 600;
 }
@@ -272,12 +276,12 @@ async function doJoin() {
   height: 34px;
   place-items: center;
   border-radius: 11px;
-  background: var(--acc-soft);
-  color: var(--acc-dark);
+  background: rgba(184, 243, 107, 0.12);
+  color: var(--acc);
 }
 .field-label {
   margin-top: 2px;
-  color: #394640;
+  color: #d4d8de;
   font-size: 13px;
   font-weight: 650;
   text-align: left;
@@ -301,8 +305,8 @@ async function doJoin() {
   width: 44px;
   height: 44px;
   border-radius: 12px;
-  background: var(--acc-soft);
-  color: var(--acc-dark);
+  background: rgba(184, 243, 107, 0.12);
+  color: var(--acc);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -329,7 +333,7 @@ async function doJoin() {
   color: var(--muted);
   font-size: 11.5px;
 }
-.foot i { width: 3px; height: 3px; border-radius: 50%; background: #a7b2ac; }
+.foot i { width: 3px; height: 3px; border-radius: 50%; background: #626b78; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 

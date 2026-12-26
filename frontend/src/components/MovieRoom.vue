@@ -6,9 +6,14 @@ import SvgIcon from '../icons.js'
 import { makeDraggable } from '../drag.js'
 
 const RATES = [1, 1.25, 1.5, 2]
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/
 
 const movies = ref([])
 const current = ref(null)
+const source = ref('youtube')
+const youtubeInput = ref('')
+const youtubeError = ref('')
+const youtubeFrame = ref(null)
 const video = ref(null)
 const wrap = ref(null)
 const pipEl = ref(null)
@@ -26,6 +31,14 @@ const rate = ref(1)
 const ended = ref(false)
 let suppressUntil = 0
 let hideTimer = null
+let youtubePlayer = null
+let youtubeReady = false
+let loadedYoutubeId = ''
+let youtubeMonitor = null
+let previousYoutubeTime = 0
+let previousYoutubeAt = 0
+let previousYoutubeState = -1
+let youtubeApiPromise = null
 
 const pipActive = computed(() => state.remoteStream && state.partnerConnected)
 
@@ -35,6 +48,210 @@ function suppressed() {
 
 function src(m) {
   return `/api/room/${state.code}/movies/${encodeURIComponent(m.name)}`
+}
+
+function parseYoutubeId(value) {
+  const input = value.trim()
+  if (YOUTUBE_ID.test(input)) return input
+
+  let url
+  try {
+    const normalized = input.startsWith('//')
+      ? `https:${input}`
+      : /^https?:\/\//i.test(input)
+        ? input
+        : `https://${input}`
+    url = new URL(normalized)
+  } catch {
+    return ''
+  }
+
+  const host = url.hostname.toLowerCase().replace(/^www\./, '')
+  let id = ''
+  if (host === 'youtu.be') {
+    id = url.pathname.split('/').filter(Boolean)[0] || ''
+  } else if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtube-nocookie.com') {
+    if (url.pathname === '/watch') id = url.searchParams.get('v') || ''
+    else {
+      const parts = url.pathname.split('/').filter(Boolean)
+      if (['embed', 'shorts', 'live'].includes(parts[0])) id = parts[1] || ''
+    }
+  }
+  return YOUTUBE_ID.test(id) ? id : ''
+}
+
+function loadYoutubeApi() {
+  if (window.YT?.Player) return Promise.resolve(window.YT)
+  if (youtubeApiPromise) return youtubeApiPromise
+
+  youtubeApiPromise = new Promise((resolve, reject) => {
+    const previousCallback = window.onYouTubeIframeAPIReady
+    window.onYouTubeIframeAPIReady = () => {
+      if (typeof previousCallback === 'function') previousCallback()
+      resolve(window.YT)
+    }
+
+    let script = document.querySelector('script[src="https://www.youtube.com/iframe_api"]')
+    if (!script) {
+      script = document.createElement('script')
+      script.src = 'https://www.youtube.com/iframe_api'
+      script.onerror = () => {
+        youtubeApiPromise = null
+        script.remove()
+        reject(new Error('YouTube player could not load. Check your connection and try again.'))
+      }
+      document.head.append(script)
+    }
+  })
+  return youtubeApiPromise
+}
+
+async function ensureYoutubePlayer() {
+  if (!state.youtubeVideoId || !youtubeFrame.value || source.value !== 'youtube') return
+  if (youtubePlayer && youtubeReady) {
+    if (loadedYoutubeId !== state.youtubeVideoId) {
+      loadedYoutubeId = state.youtubeVideoId
+      youtubePlayer.cueVideoById(state.youtubeVideoId)
+      applyLatestYoutubePlayback(state.youtubeVideoId)
+    }
+    return
+  }
+
+  const container = youtubeFrame.value
+  const YT = await loadYoutubeApi()
+  if (container !== youtubeFrame.value || source.value !== 'youtube') return
+
+  youtubePlayer = new YT.Player(container, {
+    videoId: state.youtubeVideoId,
+    playerVars: {
+      autoplay: 0,
+      controls: 1,
+      enablejsapi: 1,
+      origin: location.origin,
+      playsinline: 1,
+      rel: 0,
+    },
+    events: {
+      onReady() {
+        youtubeReady = true
+        loadedYoutubeId = state.youtubeVideoId
+        youtubePlayer.cueVideoById(state.youtubeVideoId)
+        applyLatestYoutubePlayback(loadedYoutubeId)
+      },
+      onStateChange: onYoutubeStateChange,
+      onError(event) {
+        youtubeError.value =
+          event.data === 101 || event.data === 150
+            ? 'This video owner does not allow playback on other websites.'
+            : 'YouTube could not play this video. Check the link and try another.'
+      },
+    },
+  })
+}
+
+function shareYoutubeVideo() {
+  const id = parseYoutubeId(youtubeInput.value)
+  if (!id) {
+    youtubeError.value = 'Enter a valid YouTube video link.'
+    return
+  }
+  youtubeError.value = ''
+  youtubeInput.value = ''
+  state.youtubeVideoId = id
+  state.youtubePlayback = null
+  sendEvt({ source: 'youtube', a: 'load', videoId: id })
+}
+
+function saveYoutubePlayback(evt) {
+  state.youtubePlayback = { evt, ts: serverNow(), videoId: state.youtubeVideoId }
+}
+
+function sendYoutubeEvent(evt) {
+  saveYoutubePlayback(evt)
+  sendEvt(evt)
+}
+
+function applyLatestYoutubePlayback(videoId) {
+  setTimeout(() => {
+    const snapshot = state.youtubePlayback
+    if (!youtubeReady || snapshot?.videoId !== videoId || snapshot.evt?.a === 'load') return
+    applyYoutubeEvent(snapshot)
+  }, 400)
+}
+
+function youtubePosition() {
+  return youtubeReady ? youtubePlayer.getCurrentTime() || 0 : 0
+}
+
+function onYoutubeStateChange(event) {
+  if (!youtubeReady || ![1, 2, 0].includes(event.data)) return
+  previousYoutubeTime = youtubePosition()
+  previousYoutubeAt = performance.now()
+  if (Date.now() < suppressUntil) return
+
+  if (event.data === 1) {
+    sendYoutubeEvent({
+      source: 'youtube',
+      a: 'play',
+      pos: previousYoutubeTime,
+      rate: youtubePlayer.getPlaybackRate() || 1,
+    })
+  } else if (event.data === 2) {
+    sendYoutubeEvent({ source: 'youtube', a: 'pause', pos: previousYoutubeTime })
+  } else {
+    sendYoutubeEvent({ source: 'youtube', a: 'ended', pos: previousYoutubeTime })
+  }
+}
+
+function applyYoutubeEvent(message) {
+  const evt = message.evt || {}
+  if (evt.a === 'load' || !youtubeReady || !youtubePlayer) return
+
+  suppressUntil = Date.now() + 1400
+  const target = Number(evt.pos) || 0
+  const rateValue = Number(evt.rate) || 1
+  const elapsed = Math.max(0, serverNow() - (message.ts || serverNow())) / 1000
+  const syncedPosition = target + (evt.a === 'play' ? elapsed * rateValue : 0)
+
+  if (evt.a === 'play') {
+    if (Math.abs(youtubePosition() - syncedPosition) > 1.2) youtubePlayer.seekTo(syncedPosition, true)
+    if (youtubePlayer.getPlaybackRate() !== rateValue) youtubePlayer.setPlaybackRate(rateValue)
+    youtubePlayer.playVideo()
+  } else if (evt.a === 'pause') {
+    if (Math.abs(youtubePosition() - target) > 1.2) youtubePlayer.seekTo(target, true)
+    youtubePlayer.pauseVideo()
+  } else if (evt.a === 'seek') {
+    youtubePlayer.seekTo(target, true)
+    if (evt.playing === true) youtubePlayer.playVideo()
+    else if (evt.playing === false) youtubePlayer.pauseVideo()
+  } else if (evt.a === 'ended') {
+    youtubePlayer.pauseVideo()
+  }
+}
+
+function monitorYoutubePlayback() {
+  if (!youtubeReady) return
+  const playerState = youtubePlayer.getPlayerState()
+  if (playerState !== 1 && playerState !== 2) return
+  const now = performance.now()
+  const position = youtubePosition()
+  if (previousYoutubeAt) {
+    const expected =
+      previousYoutubeTime +
+      (previousYoutubeState === 1 ? ((now - previousYoutubeAt) / 1000) * (youtubePlayer.getPlaybackRate() || 1) : 0)
+    if (Math.abs(position - expected) > 1.6 && Date.now() >= suppressUntil) {
+      sendYoutubeEvent({ source: 'youtube', a: 'seek', pos: position, playing: playerState === 1 })
+    }
+  }
+  previousYoutubeTime = position
+  previousYoutubeAt = now
+  previousYoutubeState = playerState
+  saveYoutubePlayback({
+    source: 'youtube',
+    a: playerState === 1 ? 'play' : 'pause',
+    pos: position,
+    rate: youtubePlayer.getPlaybackRate() || 1,
+  })
 }
 
 function fmtSize(n) {
@@ -111,6 +328,10 @@ function onTime() {
 }
 
 function onMovieMsg(m) {
+  if (m.evt?.source === 'youtube') {
+    applyYoutubeEvent(m)
+    return
+  }
   if (!video.value || !current.value) return
   suppressUntil = Date.now() + 1500
   applyEvt(m, video.value)
@@ -245,11 +466,35 @@ function onMovieRemoved(m) {
   loadMovies()
 }
 
+watch(
+  () => state.youtubeVideoId,
+  async (id) => {
+    if (!id || source.value !== 'youtube') return
+    await nextTick()
+    try {
+      await ensureYoutubePlayer()
+    } catch (e) {
+      youtubeError.value = e.message
+    }
+  },
+  { immediate: true }
+)
+
+watch(source, (nextSource) => {
+  if (nextSource === 'youtube') {
+    if (video.value && !video.value.paused) video.value.pause()
+    nextTick(() => ensureYoutubePlayer().catch((e) => (youtubeError.value = e.message)))
+  } else if (youtubeReady && youtubePlayer.getPlayerState() === 1) {
+    youtubePlayer.pauseVideo()
+  }
+})
+
 onMounted(() => {
   loadMovies()
   on('movie', onMovieMsg)
   on('movie_added', onMovieAdded)
   on('movie_removed', onMovieRemoved)
+  youtubeMonitor = setInterval(monitorYoutubePlayback, 700)
 })
 
 onBeforeUnmount(() => {
@@ -257,6 +502,10 @@ onBeforeUnmount(() => {
   off('movie_added', onMovieAdded)
   off('movie_removed', onMovieRemoved)
   clearTimeout(hideTimer)
+  clearInterval(youtubeMonitor)
+  youtubePlayer?.destroy()
+  youtubePlayer = null
+  youtubeReady = false
 })
 
 watch(
@@ -269,10 +518,89 @@ watch(
 
 <template>
   <div class="view movie scroll-y">
+    <header class="watch-head">
+      <div class="watch-title">
+        <p class="watch-kicker">ROOM ACTIVITY</p>
+        <h1>Watch together</h1>
+        <p class="sub">Pick a video and settle in. Playback stays in sync for both of you.</p>
+      </div>
+      <div class="source-tabs" role="group" aria-label="Video source">
+        <button
+          class="source-tab"
+          type="button"
+          :class="{ active: source === 'youtube' }"
+          :aria-pressed="source === 'youtube'"
+          @click="source = 'youtube'"
+        >
+          <SvgIcon name="play" :size="15" />
+          YouTube
+        </button>
+        <button
+          class="source-tab"
+          type="button"
+          :class="{ active: source === 'library' }"
+          :aria-pressed="source === 'library'"
+          @click="source = 'library'"
+        >
+          <SvgIcon name="film" :size="16" />
+          Your videos
+        </button>
+      </div>
+    </header>
+
+    <section v-show="source === 'youtube'" class="youtube-view">
+      <form class="youtube-form card" @submit.prevent="shareYoutubeVideo">
+        <label for="youtube-link">Add a YouTube video</label>
+        <div class="youtube-input-row">
+          <input
+            id="youtube-link"
+            v-model="youtubeInput"
+            class="input"
+            type="text"
+            inputmode="url"
+            placeholder="Paste a YouTube link"
+            autocomplete="url"
+            aria-describedby="youtube-help youtube-error"
+          />
+          <button class="btn primary share-video" type="submit">
+            <SvgIcon name="link" :size="16" />
+            Share video
+          </button>
+        </div>
+        <p id="youtube-help" class="form-hint">YouTube videos play from YouTube. Both people need access to the video.</p>
+        <p v-if="youtubeError" id="youtube-error" class="err" role="alert">{{ youtubeError }}</p>
+      </form>
+
+      <section v-if="state.youtubeVideoId" class="youtube-card card" aria-label="Shared YouTube video">
+        <div class="youtube-card-head">
+          <div class="youtube-source-mark">
+            <span class="youtube-mark"><SvgIcon name="play" :size="11" /></span>
+            <span>YouTube</span>
+          </div>
+          <span class="sync-status"><span class="dot live"></span> SYNCED PLAYBACK</span>
+        </div>
+        <div class="youtube-stage">
+          <div ref="youtubeFrame" class="youtube-frame"></div>
+          <div v-if="pipActive" ref="pipEl" class="pip">
+            <video :srcObject="state.remoteStream" autoplay playsinline class="pip-video" :muted="state.tab !== 'movie'" />
+            <span class="pip-name">{{ state.partner?.name }}</span>
+          </div>
+        </div>
+        <p class="youtube-footnote">Use the player controls to play, pause or seek. Changes are shared with your partner.</p>
+      </section>
+
+      <div v-else class="youtube-empty">
+        <div class="youtube-empty-icon"><SvgIcon name="film" :size="24" /></div>
+        <h2>Choose something to watch</h2>
+        <p class="sub">Paste a YouTube link above and it will appear here for both of you.</p>
+      </div>
+    </section>
+
+    <section v-show="source === 'library'" class="library-section">
     <div v-if="!current" class="library">
       <div class="head reveal" style="--d: 0ms">
-        <h1>Movie night</h1>
-        <p class="sub">Upload a movie — you each get your own stream, kept in sync. MP4 (H.264) works best.</p>
+        <h2>Your video library</h2>
+        <p class="sub">Upload a video to stream it from your room. MP4 (H.264) works best.</p>
       </div>
 
       <label
@@ -390,11 +718,136 @@ watch(
         </div>
       </div>
     </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.movie { padding: 22px; }
+.movie { display: flex; flex-direction: column; gap: 24px; padding: clamp(18px, 3vw, 34px); }
+.watch-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+.watch-title { display: flex; flex-direction: column; gap: 4px; }
+.watch-kicker {
+  color: var(--acc);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+}
+.watch-title h1 { font-size: clamp(25px, 3vw, 34px); letter-spacing: -0.045em; }
+.source-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: #10141b;
+}
+.source-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.source-tab:hover { color: var(--ink); }
+.source-tab.active {
+  border-color: #303741;
+  background: #202630;
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+.source-tab.active :deep(.ic) { color: var(--acc); }
+.youtube-view, .library-section { width: 100%; max-width: 1080px; margin: 0 auto; }
+.youtube-view { display: flex; flex-direction: column; gap: 16px; }
+.youtube-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 18px;
+  border-color: #282e38;
+  background: linear-gradient(130deg, rgba(24, 29, 38, 0.94), rgba(18, 22, 30, 0.94));
+  box-shadow: none;
+}
+.youtube-form label { color: #e4e7eb; font-size: 12px; font-weight: 650; }
+.youtube-input-row { display: flex; gap: 10px; }
+.youtube-input-row .input { min-width: 0; background: #0d1016; border-color: #303744; }
+.youtube-input-row .input:focus { border-color: var(--acc); }
+.share-video { min-width: 145px; }
+.form-hint { color: var(--muted); font-size: 11px; }
+.youtube-card {
+  overflow: hidden;
+  border-color: #282e38;
+  background: #11151c;
+  box-shadow: 0 15px 48px rgba(0, 0, 0, 0.24);
+}
+.youtube-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 0 16px;
+  border-bottom: 1px solid #252b35;
+}
+.youtube-source-mark { display: flex; align-items: center; gap: 9px; font-size: 12px; font-weight: 650; }
+.youtube-mark {
+  display: grid;
+  width: 22px;
+  height: 16px;
+  place-items: center;
+  border-radius: 5px;
+  background: #ff3040;
+  color: #fff;
+}
+.sync-status { display: flex; align-items: center; gap: 8px; color: #a7b0bd; font-size: 9px; font-weight: 750; letter-spacing: 0.12em; }
+.sync-status .dot { width: 6px; height: 6px; color: var(--acc); }
+.youtube-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: min(64vh, 680px);
+  overflow: hidden;
+  background: #050608;
+}
+.youtube-frame, .youtube-stage :deep(iframe) { display: block; width: 100%; height: 100%; border: 0; }
+.youtube-footnote { padding: 11px 15px 13px; color: var(--muted); font-size: 11px; }
+.youtube-empty {
+  display: flex;
+  min-height: 250px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 30px;
+  border: 1px dashed #343b47;
+  border-radius: var(--r);
+  background: radial-gradient(ellipse at 50% 20%, rgba(184, 243, 107, 0.06), transparent 55%), #10141b;
+  text-align: center;
+}
+.youtube-empty h2 { font-size: 16px; }
+.youtube-empty .sub { max-width: 300px; font-size: 12px; }
+.youtube-empty-icon {
+  display: grid;
+  width: 48px;
+  height: 48px;
+  margin-bottom: 4px;
+  place-items: center;
+  border: 1px solid #343d47;
+  border-radius: 15px;
+  background: #1a2029;
+  color: var(--acc);
+}
 .library { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 
 .head { display: flex; flex-direction: column; gap: 4px; }
@@ -458,7 +911,7 @@ watch(
   width: 100%;
   height: 100%;
   min-height: 320px;
-  background: #0c1412;
+  background: #050608;
   border-radius: var(--r);
   overflow: hidden;
 }
@@ -472,10 +925,10 @@ watch(
   aspect-ratio: 4 / 3;
   border-radius: 12px;
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(184, 243, 107, 0.6);
   box-shadow: var(--shadow);
   z-index: 30;
-  background: #1a2522;
+  background: #171c24;
 }
 .pip-video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .pip-name {
@@ -484,7 +937,7 @@ watch(
   bottom: 6px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(12, 20, 18, 0.65);
+  background: rgba(8, 10, 14, 0.82);
   color: #fff;
   font-size: 11px;
   font-weight: 600;
@@ -497,7 +950,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(12, 20, 18, 0.8);
+  background: rgba(8, 10, 14, 0.9);
   color: #fff;
   font-size: 12.5px;
   font-weight: 600;
@@ -562,7 +1015,16 @@ watch(
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 720px) {
-  .movie { padding: 14px; }
+  .movie { gap: 18px; padding: 18px 14px; }
+  .watch-head { align-items: flex-start; flex-direction: column; }
+  .source-tabs { width: 100%; }
+  .source-tab { flex: 1; padding: 0 8px; }
+  .youtube-form { padding: 14px; }
+  .youtube-input-row { flex-direction: column; }
+  .share-video { width: 100%; min-height: 44px; }
+  .youtube-card-head { min-height: 46px; padding: 0 12px; }
+  .youtube-stage { max-height: none; }
+  .youtube-footnote { font-size: 10px; }
   .grid { grid-template-columns: 1fr; }
   .player { border-radius: 12px; }
   .pip { width: 116px; top: 10px; right: 10px; }

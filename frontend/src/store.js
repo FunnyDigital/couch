@@ -14,6 +14,8 @@ export const state = reactive({
   signalingState: 'stable',
   remoteStream: null,
   remoteTrackCount: 0,
+  youtubeVideoId: '',
+  youtubePlayback: null,
   clockOffset: 0,
   error: '',
   chat: [],
@@ -75,6 +77,8 @@ export function reset() {
   state.signalingState = 'stable'
   state.chat = []
   state.remoteTrackCount = 0
+  state.youtubeVideoId = ''
+  state.youtubePlayback = null
   state.unread = 0
   state.error = ''
 }
@@ -91,6 +95,15 @@ net.onmessage = (m) => {
       state.partner = m.partner
       state.partnerConnected = true
       state.chat.push({ sys: true, text: `${m.partner.name} joined`, ts: Date.now() })
+      if (state.youtubeVideoId) {
+        send({
+          type: 'movie',
+          evt: { source: 'youtube', a: 'load', videoId: state.youtubeVideoId },
+        })
+        if (state.youtubePlayback?.videoId === state.youtubeVideoId) {
+          send({ type: 'movie', evt: state.youtubePlayback.evt })
+        }
+      }
       emit('partner_join', m)
       break
     case 'partner_leave':
@@ -107,6 +120,14 @@ net.onmessage = (m) => {
       emit('signal', m)
       break
     case 'movie':
+      if (m.evt?.source === 'youtube') {
+        if (m.evt.a === 'load') {
+          if (/^[A-Za-z0-9_-]{11}$/.test(m.evt.videoId || '')) state.youtubeVideoId = m.evt.videoId
+          state.youtubePlayback = null
+        } else {
+          state.youtubePlayback = { evt: m.evt, ts: m.ts, videoId: state.youtubeVideoId }
+        }
+      }
       emit('movie', m)
       break
     case 'movie_added':

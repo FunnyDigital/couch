@@ -1,16 +1,17 @@
 :root {
-  --bg: #f6f8f7;
-  --card: #ffffff;
-  --ink: #0f1a17;
-  --muted: #64748b;
-  --acc: #10b981;
-  --acc-dark: #059669;
-  --acc-soft: #d1fae5;
-  --border: #e2e8f0;
-  --danger: #ef4444;
-  --shadow: 0 8px 24px rgba(15, 26, 23, 0.08);
-  --shadow-sm: 0 2px 8px rgba(15, 26, 23, 0.06);
-  --r: 16px;
+  color-scheme: dark;
+  --bg: #0a0c10;
+  --card: #12161e;
+  --ink: #f1f3f5;
+  --muted: #929aa8;
+  --acc: #b8f36b;
+  --acc-dark: #c7fa83;
+  --acc-soft: rgba(184, 243, 107, 0.12);
+  --border: #252b35;
+  --danger: #ff667d;
+  --shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
+  --shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.2);
+  --r: 18px;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
 }
@@ -24,7 +25,7 @@ html, body, #app {
 }
 
 body {
-  font-family: -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   background: var(--bg);
   color: var(--ink);
   font-size: 15px;
@@ -71,10 +72,10 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
   white-space: nowrap;
 }
 .btn:active { transform: scale(0.96); }
-.btn.primary { background: var(--acc); color: #fff; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35); }
-.btn.primary:hover { background: var(--acc-dark); }
-.btn.ghost { border: 1.5px solid var(--border); color: var(--ink); background: var(--card); }
-.btn.ghost:hover { border-color: var(--acc); color: var(--acc-dark); }
+.btn.primary { background: var(--acc); color: #10140c; box-shadow: 0 6px 20px rgba(184, 243, 107, 0.16); }
+.btn.primary:hover { background: #c9fa89; }
+.btn.ghost { border: 1.5px solid var(--border); color: var(--ink); background: #171b24; }
+.btn.ghost:hover { border-color: rgba(184, 243, 107, 0.55); color: var(--acc-dark); }
 .btn.danger { color: var(--danger); }
 .btn.sm { padding: 7px 12px; font-size: 13px; border-radius: 10px; }
 .btn:disabled { opacity: 0.45; pointer-events: none; }
@@ -99,9 +100,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
   padding: 8px 14px;
   font-size: 13.5px;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.9);
+  background: #171b24;
   backdrop-filter: blur(10px);
-  border: 1px solid rgba(15, 26, 23, 0.08);
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
 }
 
@@ -112,13 +113,13 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
   width: 42px;
   height: 42px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid rgba(15, 26, 23, 0.08);
+  background: #1a1f29;
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-sm);
   transition: transform 0.15s ease, background 0.15s ease;
 }
 .icon-btn:active { transform: scale(0.92); }
-.icon-btn.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.icon-btn.on { background: var(--acc); color: #10140c; border-color: var(--acc); }
 .icon-btn.off { color: var(--muted); }
 .icon-btn.red { background: var(--danger); color: #fff; border-color: var(--danger); }
 
@@ -133,9 +134,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
   background: var(--acc-soft);
   color: var(--acc-dark);
 }
-.badge.warn { background: #fef3c7; color: #b45309; }
-.badge.red { background: #fee2e2; color: #b91c1c; }
-.badge.gray { background: #eef2f1; color: var(--muted); }
+.badge.warn { background: rgba(251, 191, 36, 0.14); color: #f6ca68; }
+.badge.red { background: rgba(255, 102, 125, 0.14); color: #ff8799; }
+.badge.gray { background: #202630; color: #c0c6cf; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .dot.live { background: var(--acc); box-shadow: 0 0 0 3px var(--acc-soft); animation: pulse 1.6s ease infinite; }
@@ -150,7 +151,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
 }
 
 @keyframes up { to { opacity: 1; transform: translateY(0); } }
-@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(16, 185, 129, 0.12); } }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(184, 243, 107, 0.12); } }
 
 .fade-enter-active, .fade-leave-active { transition: opacity 0.25s ease, transform 0.25s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; transform: translateY(8px); }

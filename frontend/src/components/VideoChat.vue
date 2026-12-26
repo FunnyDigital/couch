@@ -216,7 +216,7 @@ onBeforeUnmount(() => {
   aspect-ratio: 4 / 3;
   border-radius: 14px;
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(184, 243, 107, 0.6);
   box-shadow: var(--shadow);
   z-index: 15;
   background: #1a2522;
@@ -228,8 +228,9 @@ onBeforeUnmount(() => {
   top: 16px;
   left: 16px;
   max-width: 300px;
-  background: #fee2e2;
-  color: #b91c1c;
+  background: rgba(255, 102, 125, 0.15);
+  color: #ff9aa8;
+  border: 1px solid rgba(255, 102, 125, 0.24);
   font-size: 13px;
   font-weight: 500;
   padding: 10px 14px;
@@ -258,7 +259,8 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 8px 12px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.9);
+  background: #1a1f29;
+  border: 1px solid var(--border);
   color: var(--ink);
   font-size: 12.5px;
   font-weight: 600;

@@ -1,11 +1,11 @@
 {
   "name": "Couch",
   "short_name": "Couch",
-  "description": "Watch movies, video call and play games together",
+  "description": "Watch videos, video call and play games together",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#f6f8f7",
-  "theme_color": "#10b981",
+  "background_color": "#0a0c10",
+  "theme_color": "#0a0c10",
   "icons": [
     {
       "src": "/icon.svg",

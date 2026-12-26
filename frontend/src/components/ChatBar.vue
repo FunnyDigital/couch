@@ -117,7 +117,7 @@ function submit() {
   word-break: break-word;
   white-space: pre-wrap;
 }
-.row.mine .bubble { background: var(--acc); border-color: var(--acc); color: #fff; }
+.row.mine .bubble { background: var(--acc); border-color: var(--acc); color: #10140c; }
 
 .composer {
   display: flex;
@@ -125,7 +125,7 @@ function submit() {
   padding: 4px 0 calc(16px + var(--safe-b));
 }
 .send { flex-shrink: 0; }
-.send.on { background: var(--acc); color: #fff; border-color: var(--acc); }
+.send.on { background: var(--acc); color: #10140c; border-color: var(--acc); }
 .send:disabled { opacity: 0.4; }
 .send .ic { transform: rotate(0deg); }
 </style>

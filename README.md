@@ -1,11 +1,12 @@
 # Couch
 
-A private room for two — video call, synced movie nights and two-player games. No accounts, no ads, no third-party services. One room code, works on phone and desktop (installable as an app).
+A private room for two — video calls, synced YouTube videos and movie nights, and two-player games. No accounts or ads. YouTube playback is optional and uses YouTube's embedded player. One room code, works on phone and desktop (installable as an app).
 
 ## Why it doesn't buffer
 
 - **Video call is WebRTC peer-to-peer.** Your streams travel directly between your two devices (UDP), never through the server, so the call is as direct as your internet connection allows. The browser adapts to network conditions below the selected video bitrate cap. Balanced allows up to 2.5 Mbps; HD allows up to 4 Mbps and requests 1080p at 30 fps when the camera supports it. If a call stutters, choose *Data saver* (0.8 Mbps) — it lowers the video cap live without reconnecting.
 - **Movies are two independent streams.** You upload the file once to the server; each browser downloads its own copy with HTTP range requests (native seek-ahead buffering). Nobody is screen-sharing a compressed video, which is what makes movie nights buffer on other tools.
+- **YouTube videos play in YouTube's embedded player.** Share a video link and both people get synchronized playback controls. Some videos disable playback on other websites.
 - **Sync over WebSocket.** Play/pause/seek/speed events travel in milliseconds, and if one side ever buffers, the other side auto-pauses so you never drift apart.
 
 ## Quickstart (local, one command)
@@ -19,7 +20,7 @@ It installs the Python packages, builds the frontend, then serves everything at 
 1. Open the site, enter a name, **Create a room**.
 2. Copy the code or the invite link and send it to your partner.
 3. **Call** — starts automatically; toggle mic/camera, adjust quality, drag your own preview anywhere.
-4. **Movie** — drop an MP4/M4V/WebM/MKV file. Both of you get it instantly, play/pause/seek stays in sync, and your partner appears in a draggable corner bubble over the film.
+4. **Watch** — paste a YouTube link to watch it together, or switch to *Your videos* to upload an MP4/M4V/WebM/MKV file. Playback stays in sync, and your partner appears in a draggable corner bubble.
 5. **Games** — Tic-Tac-Toe, Connect 4 and real-time Pong (first to 5).
 6. **Chat** — text messages always work, even with the camera off.
 
