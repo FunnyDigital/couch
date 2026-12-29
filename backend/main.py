@@ -11,13 +11,14 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 try:
-    from . import movies
+    from . import jellyfin, movies
     from .rooms import RoomManager
 except ImportError:
     import movies
+    import jellyfin
     from rooms import RoomManager
 
-manager = RoomManager()
+manager = RoomManager(movies.DATA_DIR)
 uploads = {}
 
 
@@ -113,6 +114,55 @@ async def stream_movie(code: str, name: str, request: Request):
     )
 
 
+@app.get("/api/jellyfin/status")
+async def jellyfin_status():
+    return {"configured": jellyfin.configured()}
+
+
+@app.get("/api/jellyfin/items")
+async def jellyfin_items(search: str = "", start: int = 0, limit: int = 100):
+    if start < 0 or not 1 <= limit <= 100:
+        raise HTTPException(400, "Invalid Jellyfin page")
+    return await asyncio.to_thread(jellyfin.list_items, search, start, limit)
+
+
+@app.get("/api/jellyfin/items/{item_id}")
+async def jellyfin_item(item_id: str):
+    return await asyncio.to_thread(jellyfin.get_item, item_id)
+
+
+@app.get("/api/jellyfin/items/{item_id}/stream")
+async def stream_jellyfin_item(item_id: str, request: Request):
+    upstream = await asyncio.to_thread(
+        jellyfin.open_stream,
+        item_id,
+        request.headers.get("range"),
+    )
+
+    def body():
+        try:
+            while True:
+                block = upstream.read(1024 * 1024)
+                if not block:
+                    break
+                yield block
+        finally:
+            upstream.close()
+
+    headers = {
+        key: upstream.headers[key]
+        for key in ("Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")
+        if upstream.headers.get(key)
+    }
+    headers.setdefault("Accept-Ranges", "bytes")
+    return StreamingResponse(
+        body(),
+        status_code=getattr(upstream, "status", getattr(upstream, "code", 200)),
+        headers=headers,
+        media_type=upstream.headers.get("Content-Type", "application/octet-stream"),
+    )
+
+
 @app.delete("/api/room/{code}/movies/{name}")
 async def delete_movie(code: str, name: str):
     path = movies.movie_path(code, name)
@@ -122,6 +172,21 @@ async def delete_movie(code: str, name: str):
     room = manager.get(code)
     if room:
         await manager.broadcast(room, {"type": "movie_removed", "name": path.name})
+    return {"ok": True}
+
+
+@app.delete("/api/room/{code}/uploads/{uid}")
+async def cancel_upload(code: str, uid: str):
+    up = uploads.get(uid)
+    if not up or up["code"] != code:
+        raise HTTPException(404, "Unknown upload")
+    up["cancelled"] = True
+    uploads.pop(uid, None)
+    try:
+        up["tmp"].unlink(missing_ok=True)
+    except PermissionError:
+        # An in-flight chunk closes the file and removes it after noticing cancellation.
+        pass
     return {"ok": True}
 
 
@@ -139,7 +204,7 @@ async def start_upload(code: str, request: Request):
     tmp = movies.room_dir(code) / f".{uid}.part"
     uploads[uid] = {
         "code": code, "tmp": tmp, "name": name, "size": size,
-        "next": 0, "received": 0, "started": time.time(),
+        "next": 0, "received": 0, "started": time.time(), "cancelled": False,
     }
     return {"upload_id": uid, "chunk": movies.CHUNK}
 
@@ -149,13 +214,23 @@ async def put_chunk(code: str, uid: str, index: int, request: Request):
     up = uploads.get(uid)
     if not up or up["code"] != code:
         raise HTTPException(404, "Unknown upload")
+    if up["cancelled"]:
+        raise HTTPException(410, "Upload canceled")
     if index != up["next"]:
         raise HTTPException(409, "Chunk out of order")
     got = 0
-    with open(up["tmp"], "ab") as f:
-        async for b in request.stream():
-            f.write(b)
-            got += len(b)
+    try:
+        with open(up["tmp"], "ab") as f:
+            async for b in request.stream():
+                if up["cancelled"]:
+                    break
+                f.write(b)
+                got += len(b)
+    finally:
+        if up["cancelled"]:
+            up["tmp"].unlink(missing_ok=True)
+    if up["cancelled"]:
+        raise HTTPException(410, "Upload canceled")
     up["next"] += 1
     up["received"] += got
     return {"received": up["received"]}
@@ -167,6 +242,7 @@ async def complete_upload(code: str, uid: str):
     if not up or up["code"] != code:
         raise HTTPException(404, "Unknown upload")
     if up["received"] != up["size"]:
+        up["tmp"].unlink(missing_ok=True)
         raise HTTPException(400, f"Incomplete upload: got {up['received']} of {up['size']} bytes")
     dest = movies.room_dir(code) / up["name"]
     up["tmp"].rename(dest)

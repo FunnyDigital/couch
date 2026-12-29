@@ -104,7 +104,8 @@ function leave() {
 <style scoped>
 .shell {
   display: grid;
-  grid-template: 'top top' 68px 'rail main' 1fr / 246px 1fr;
+  grid-template: 'top top' 68px 'rail main' 1fr / 246px minmax(0, 1fr);
+  min-width: 0;
   height: 100%;
   height: 100dvh;
   background:
@@ -115,6 +116,7 @@ function leave() {
 .topbar {
   grid-area: top;
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 20px;
   padding: calc(10px + var(--safe-t)) 26px 10px;
@@ -135,7 +137,7 @@ function leave() {
 .brand-divider { width: 1px; height: 20px; background: var(--border); margin: 0 3px; }
 .room-label { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 0.13em; }
 
-.top-actions { display: flex; align-items: center; gap: 12px; }
+.top-actions { display: flex; min-width: 0; align-items: center; gap: 12px; }
 .presence {
   display: inline-flex;
   align-items: center;
@@ -247,6 +249,7 @@ function leave() {
 
 .content {
   grid-area: main;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -256,7 +259,7 @@ function leave() {
 
 @media (max-width: 720px) {
   .shell {
-    grid-template: 'top' auto 'main' 1fr 'rail' auto / 1fr;
+    grid-template: 'top' auto 'main' minmax(0, 1fr) 'rail' auto / minmax(0, 1fr);
   }
   .brand-name, .brand-divider, .room-label, .presence, .rail-heading, .rail-copy, .rail-footer { display: none; }
   .topbar { min-height: 58px; padding: calc(8px + var(--safe-t)) 12px 8px; }

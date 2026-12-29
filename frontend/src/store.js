@@ -16,6 +16,8 @@ export const state = reactive({
   remoteTrackCount: 0,
   youtubeVideoId: '',
   youtubePlayback: null,
+  movieSelection: null,
+  moviePlayback: null,
   clockOffset: 0,
   error: '',
   chat: [],
@@ -23,6 +25,26 @@ export const state = reactive({
 })
 
 const listeners = {}
+const SAVED_ROOM_KEY = 'couch.lastRoom'
+
+export function getSavedRoom() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SAVED_ROOM_KEY) || 'null')
+    return saved && /^[A-Z2-9]{6}$/.test(saved.code) && typeof saved.name === 'string'
+      ? saved
+      : null
+  } catch {
+    return null
+  }
+}
+
+function rememberRoom(code, name) {
+  try {
+    localStorage.setItem(SAVED_ROOM_KEY, JSON.stringify({ code, name }))
+  } catch (e) {
+    console.error('Unable to save room for reconnecting', e)
+  }
+}
 
 export function on(evt, fn) {
   ;(listeners[evt] = listeners[evt] || []).push(fn)
@@ -54,14 +76,20 @@ export function createRoom(name) {
     .then((d) => {
       state.code = d.code
       state.name = name
-      return net.connect(d.code, name)
+      return net.connect(d.code, name).then((result) => {
+        rememberRoom(d.code, name)
+        return result
+      })
     })
 }
 
 export function joinRoom(code, name) {
   state.code = code.toUpperCase()
   state.name = name
-  return net.connect(state.code, name)
+  return net.connect(state.code, name).then((result) => {
+    rememberRoom(state.code, name)
+    return result
+  })
 }
 
 export function reset() {
@@ -79,6 +107,8 @@ export function reset() {
   state.remoteTrackCount = 0
   state.youtubeVideoId = ''
   state.youtubePlayback = null
+  state.movieSelection = null
+  state.moviePlayback = null
   state.unread = 0
   state.error = ''
 }
@@ -95,6 +125,8 @@ net.onmessage = (m) => {
       state.partner = m.partner
       state.partnerConnected = true
       state.chat.push({ sys: true, text: `${m.partner.name} joined`, ts: Date.now() })
+      if (state.movieSelection) send({ type: 'movie', evt: state.movieSelection })
+      if (state.moviePlayback) send({ type: 'movie', evt: state.moviePlayback.evt })
       if (state.youtubeVideoId) {
         send({
           type: 'movie',
@@ -124,9 +156,18 @@ net.onmessage = (m) => {
         if (m.evt.a === 'load') {
           if (/^[A-Za-z0-9_-]{11}$/.test(m.evt.videoId || '')) state.youtubeVideoId = m.evt.videoId
           state.youtubePlayback = null
+          state.movieSelection = null
+          state.moviePlayback = null
         } else {
           state.youtubePlayback = { evt: m.evt, ts: m.ts, videoId: state.youtubeVideoId }
         }
+      } else if (m.evt?.a === 'select') {
+        state.movieSelection = m.evt
+        state.moviePlayback = null
+        state.youtubeVideoId = ''
+        state.youtubePlayback = null
+      } else if (m.evt?.source) {
+        state.moviePlayback = { evt: m.evt, ts: m.ts }
       }
       emit('movie', m)
       break

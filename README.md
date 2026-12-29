@@ -30,6 +30,16 @@ MP4 with H.264/AAC is the most compatible. Two things worth knowing:
 
 - If the server has `ffmpeg` installed (the Docker image includes it), MP4s with a misplaced `moov` atom are **fixed automatically** on upload (`-movflags +faststart`). Without that fix a browser must download the whole file before it can start playing.
 - Each room's files live in `data/movies/<CODE>/`.
+- Room records live in `data/rooms/`. Your browser remembers the last room and offers **Rejoin** on the welcome screen, so its video library remains available after reconnecting or restarting the server.
+
+## Jellyfin
+
+To browse and stream Jellyfin movies and episodes in **Watch**, configure these variables on the Couch server:
+
+- `JELLYFIN_URL`: Jellyfin server address, for example `http://192.168.1.20:8096`.
+- `JELLYFIN_API_KEY`: an API key created in Jellyfin's dashboard.
+
+The Couch backend makes Jellyfin catalog and byte-range streaming requests on behalf of both viewers. The API key stays on the server and is not sent to either browser. In Docker Compose, set these values in the environment (or in a local `.env` file); both viewers need access to the Couch server, not direct network access to Jellyfin.
 
 ## Deploy to ZimaOS (one-click)
 

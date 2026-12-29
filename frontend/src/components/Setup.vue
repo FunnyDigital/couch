@@ -1,6 +1,6 @@
 <script setup>
 import { ref, onMounted } from 'vue'
-import { state, createRoom, joinRoom } from '../store.js'
+import { state, createRoom, getSavedRoom, joinRoom } from '../store.js'
 import SvgIcon from '../icons.js'
 
 const step = ref(0)
@@ -9,14 +9,31 @@ const code = ref('')
 const busy = ref(false)
 const error = ref('')
 const inviteLink = ref(false)
+const savedRoom = ref(null)
 
 onMounted(() => {
+  savedRoom.value = getSavedRoom()
+  if (savedRoom.value) name.value = savedRoom.value.name
   const p = new URLSearchParams(location.search).get('r')
   if (p) {
     code.value = p.toUpperCase()
     inviteLink.value = true
   }
 })
+
+async function resumeSavedRoom() {
+  if (!savedRoom.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    await joinRoom(savedRoom.value.code, savedRoom.value.name)
+    state.view = 'room'
+    state.tab = 'call'
+  } catch (e) {
+    error.value = e.message || 'Could not reconnect to that room'
+  }
+  busy.value = false
+}
 
 function next() {
   if (!name.value.trim()) return
@@ -109,6 +126,15 @@ async function doJoin() {
           <button class="btn primary wide reveal" style="--d: 270ms" :disabled="!name.trim()" @click="next">
             Continue
             <SvgIcon name="arrow" :size="17" />
+          </button>
+          <button
+            v-if="savedRoom && !inviteLink"
+            class="btn ghost wide reveal"
+            style="--d: 300ms"
+            :disabled="busy"
+            @click="resumeSavedRoom"
+          >
+            Rejoin {{ savedRoom.code }}
           </button>
         </div>
 

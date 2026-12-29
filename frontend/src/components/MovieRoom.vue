@@ -22,6 +22,13 @@ const dragOver = ref(false)
 const uploading = ref(false)
 const pct = ref(0)
 const uploadError = ref('')
+const jellyfinConfigured = ref(false)
+const jellyfinItems = ref([])
+const jellyfinSearch = ref('')
+const jellyfinError = ref('')
+const jellyfinLoading = ref(false)
+const jellyfinTotal = ref(0)
+const completingUpload = ref(false)
 const partnerBuffering = ref(false)
 const showControls = ref(true)
 const dragging = ref(false)
@@ -41,12 +48,19 @@ let previousYoutubeState = -1
 let youtubeApiPromise = null
 
 const pipActive = computed(() => state.remoteStream && state.partnerConnected)
+let uploadController = null
+let activeUploadId = ''
+let uploadCancelled = false
+let expectedVideoState = ''
+let expectedYoutubeState = null
+let hiddenPlayback = null
 
 function suppressed() {
   return Date.now() < suppressUntil
 }
 
 function src(m) {
+  if (m.source === 'jellyfin') return `/api/jellyfin/items/${encodeURIComponent(m.id)}/stream`
   return `/api/room/${state.code}/movies/${encodeURIComponent(m.name)}`
 }
 
@@ -159,6 +173,8 @@ function shareYoutubeVideo() {
   youtubeInput.value = ''
   state.youtubeVideoId = id
   state.youtubePlayback = null
+  state.movieSelection = null
+  state.moviePlayback = null
   sendEvt({ source: 'youtube', a: 'load', videoId: id })
 }
 
@@ -187,7 +203,12 @@ function onYoutubeStateChange(event) {
   if (!youtubeReady || ![1, 2, 0].includes(event.data)) return
   previousYoutubeTime = youtubePosition()
   previousYoutubeAt = performance.now()
-  if (Date.now() < suppressUntil) return
+  if (expectedYoutubeState !== null) {
+    const expected = expectedYoutubeState
+    expectedYoutubeState = null
+    if (event.data === expected) return
+  }
+  if (document.hidden) return
 
   if (event.data === 1) {
     sendYoutubeEvent({
@@ -216,21 +237,29 @@ function applyYoutubeEvent(message) {
   if (evt.a === 'play') {
     if (Math.abs(youtubePosition() - syncedPosition) > 1.2) youtubePlayer.seekTo(syncedPosition, true)
     if (youtubePlayer.getPlaybackRate() !== rateValue) youtubePlayer.setPlaybackRate(rateValue)
+    expectedYoutubeState = 1
     youtubePlayer.playVideo()
   } else if (evt.a === 'pause') {
     if (Math.abs(youtubePosition() - target) > 1.2) youtubePlayer.seekTo(target, true)
+    expectedYoutubeState = 2
     youtubePlayer.pauseVideo()
   } else if (evt.a === 'seek') {
     youtubePlayer.seekTo(target, true)
-    if (evt.playing === true) youtubePlayer.playVideo()
-    else if (evt.playing === false) youtubePlayer.pauseVideo()
+    if (evt.playing === true) {
+      expectedYoutubeState = 1
+      youtubePlayer.playVideo()
+    } else if (evt.playing === false) {
+      expectedYoutubeState = 2
+      youtubePlayer.pauseVideo()
+    }
   } else if (evt.a === 'ended') {
+    expectedYoutubeState = 2
     youtubePlayer.pauseVideo()
   }
 }
 
 function monitorYoutubePlayback() {
-  if (!youtubeReady) return
+  if (!youtubeReady || document.hidden) return
   const playerState = youtubePlayer.getPlayerState()
   if (playerState !== 1 && playerState !== 2) return
   const now = performance.now()
@@ -267,25 +296,100 @@ function fmtTime(t) {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+function playbackWasActive(evt) {
+  return evt?.a === 'play'
+    || ((evt?.a === 'rate' || evt?.a === 'seek') && evt.playing === true)
+    || (evt?.a === 'buffering' && !evt.on)
+}
+
 async function loadMovies() {
   try {
     const r = await fetch(`/api/room/${state.code}/movies`)
+    if (!r.ok) throw new Error('Could not load videos for this room')
     movies.value = (await r.json()).movies || []
-  } catch {}
+    applySavedMovieSelection()
+  } catch (e) {
+    uploadError.value = e.message
+  }
 }
 
-function play(m) {
+function fileEvent(evt) {
+  const event = { ...evt, source: current.value?.source || 'file' }
+  state.moviePlayback = { evt: event, ts: serverNow() }
+  sendEvt(event)
+}
+
+function setCurrent(m) {
   current.value = m
   ended.value = false
   rate.value = 1
   played.value = 0
   duration.value = 0
+}
+
+function play(m) {
+  const item = { ...m, source: m.source || (source.value === 'jellyfin' ? 'jellyfin' : 'file') }
+  source.value = item.source === 'jellyfin' ? 'jellyfin' : 'library'
+  setCurrent(item)
+  const selection = item.source === 'jellyfin'
+    ? { source: 'jellyfin', a: 'select', id: item.id }
+    : { source: 'file', a: 'select', name: item.name }
+  state.movieSelection = selection
+  state.moviePlayback = null
+  state.youtubeVideoId = ''
+  state.youtubePlayback = null
+  sendEvt(selection)
   nextTick(() => {
     const v = video.value
     if (!v) return
     v.playbackRate = 1
     v.play().catch(() => {})
   })
+}
+
+function applySavedMovieSelection() {
+  const selection = state.movieSelection
+  if (!selection || selection.source !== 'file' || !selection.name || current.value) return
+  const item = movies.value.find((movie) => movie.name === selection.name)
+  if (item) {
+    setCurrent({ ...item, source: 'file' })
+    nextTick(applySavedMoviePlayback)
+  }
+}
+
+function applySavedMoviePlayback() {
+  const v = video.value
+  const playback = state.moviePlayback
+  if (!v || !current.value || playback?.evt?.source !== current.value.source) return
+  suppressUntil = Date.now() + 1500
+  applyEvt(playback, v, (action) => {
+    expectedVideoState = action
+  })
+}
+
+async function receiveSelection(selection) {
+  source.value = selection.source === 'jellyfin' ? 'jellyfin' : 'library'
+  if (selection.source === 'jellyfin') {
+    if (!selection.id) return
+    try {
+      const response = await fetch(`/api/jellyfin/items/${encodeURIComponent(selection.id)}`)
+      const item = await response.json()
+      if (!response.ok) throw new Error(item.detail || 'Could not load the shared Jellyfin video')
+      if (state.movieSelection?.id !== selection.id) return
+      setCurrent({ ...item, source: 'jellyfin' })
+      await nextTick()
+      applySavedMoviePlayback()
+    } catch (e) {
+      jellyfinError.value = e.message
+    }
+    return
+  }
+  const item = movies.value.find((movie) => movie.name === selection.name)
+  if (item) {
+    setCurrent({ ...item, source: 'file' })
+    await nextTick()
+    applySavedMoviePlayback()
+  }
 }
 
 function back() {
@@ -296,29 +400,41 @@ function back() {
 }
 
 function onPlay() {
-  if (!suppressed()) sendEvt({ a: 'play', pos: video.value.currentTime, rate: video.value.playbackRate })
+  if (video.value?.paused) return
+  if (expectedVideoState === 'play') {
+    expectedVideoState = ''
+    return
+  }
+  expectedVideoState = ''
+  fileEvent({ a: 'play', pos: video.value.currentTime, rate: video.value.playbackRate })
 }
 function onPause() {
-  if (!suppressed()) sendEvt({ a: 'pause', pos: video.value.currentTime })
+  if (!video.value?.paused) return
+  if (expectedVideoState === 'pause') {
+    expectedVideoState = ''
+    return
+  }
+  expectedVideoState = ''
+  if (!document.hidden) fileEvent({ a: 'pause', pos: video.value.currentTime })
 }
 function onSeeked() {
-  if (!suppressed() && !dragging.value) sendEvt({ a: 'seek', pos: video.value.currentTime })
+  if (!suppressed() && !dragging.value) fileEvent({ a: 'seek', pos: video.value.currentTime })
 }
 function onRate() {
   rate.value = video.value.playbackRate
   if (!suppressed()) {
-    sendEvt({ a: 'rate', rate: video.value.playbackRate, pos: video.value.currentTime, playing: !video.value.paused })
+    fileEvent({ a: 'rate', rate: video.value.playbackRate, pos: video.value.currentTime, playing: !video.value.paused })
   }
 }
 function onWaiting() {
-  if (!suppressed()) sendEvt({ a: 'buffering', on: true })
+  if (!suppressed()) fileEvent({ a: 'buffering', on: true })
 }
 function onPlaying() {
-  if (!suppressed()) sendEvt({ a: 'buffering', on: false, pos: video.value.currentTime })
+  if (!suppressed()) fileEvent({ a: 'buffering', on: false, pos: video.value.currentTime })
 }
 function onEnded() {
   ended.value = true
-  if (!suppressed()) sendEvt({ a: 'ended' })
+  if (!suppressed()) fileEvent({ a: 'ended' })
 }
 function onTime() {
   const v = video.value
@@ -332,9 +448,16 @@ function onMovieMsg(m) {
     applyYoutubeEvent(m)
     return
   }
+  if (m.evt?.a === 'select') {
+    receiveSelection(m.evt)
+    return
+  }
   if (!video.value || !current.value) return
+  if (m.evt?.source && m.evt.source !== current.value.source) return
   suppressUntil = Date.now() + 1500
-  applyEvt(m, video.value)
+  applyEvt(m, video.value, (action) => {
+    expectedVideoState = action
+  })
   if (m.evt?.a === 'buffering') partnerBuffering.value = !!m.evt.on
   if (m.evt?.a === 'ended') ended.value = true
   if (m.evt?.a === 'play') ended.value = false
@@ -362,7 +485,7 @@ function seekDone(e) {
   const v = video.value
   if (!v) return
   v.currentTime = Number(e.target.value)
-  sendEvt({ a: 'seek', pos: v.currentTime })
+  fileEvent({ a: 'seek', pos: v.currentTime })
 }
 
 function cycleRate() {
@@ -419,6 +542,9 @@ async function doUpload(file) {
   uploadError.value = ''
   uploading.value = true
   pct.value = 0
+  uploadCancelled = false
+  completingUpload.value = false
+  uploadController = new AbortController()
   try {
     const r = await fetch(`/api/room/${state.code}/uploads`, {
       method: 'POST',
@@ -430,6 +556,11 @@ async function doUpload(file) {
       throw new Error(d.detail || 'Upload refused')
     }
     const { upload_id, chunk } = await r.json()
+    activeUploadId = upload_id
+    if (uploadCancelled) {
+      await removeActiveUpload()
+      return
+    }
     let sent = 0
     let i = 0
     while (sent < file.size) {
@@ -438,18 +569,87 @@ async function doUpload(file) {
       const rr = await fetch(`/api/room/${state.code}/uploads/${upload_id}/${i++}`, {
         method: 'PUT',
         body: blob,
+        signal: uploadController.signal,
       })
       if (!rr.ok) throw new Error('Upload failed — please try again')
       pct.value = Math.round((sent / file.size) * 100)
     }
-    const c = await fetch(`/api/room/${state.code}/uploads/${upload_id}/complete`, { method: 'POST' })
+    completingUpload.value = true
+    const c = await fetch(`/api/room/${state.code}/uploads/${upload_id}/complete`, {
+      method: 'POST',
+      signal: uploadController.signal,
+    })
     const done = await c.json().catch(() => ({}))
     if (!c.ok) throw new Error(done.detail || 'Upload failed')
+    activeUploadId = ''
     await loadMovies()
+  } catch (e) {
+    if (uploadCancelled || e.name === 'AbortError') {
+      if (activeUploadId) {
+        try {
+          await removeActiveUpload()
+        } catch (cleanupError) {
+          uploadError.value = cleanupError.message
+        }
+      }
+    } else {
+      uploadError.value = e.message || 'Upload failed'
+    }
+  } finally {
+    uploading.value = false
+    completingUpload.value = false
+    activeUploadId = ''
+    uploadController = null
+  }
+}
+
+async function removeActiveUpload() {
+  const id = activeUploadId
+  if (!id) return
+  const response = await fetch(`/api/room/${state.code}/uploads/${id}`, { method: 'DELETE' })
+  if (!response.ok && response.status !== 404) throw new Error('Could not cancel the upload cleanly')
+  activeUploadId = ''
+}
+
+async function cancelUpload() {
+  if (!uploading.value || completingUpload.value) return
+  uploadCancelled = true
+  uploadController?.abort()
+  try {
+    await removeActiveUpload()
   } catch (e) {
     uploadError.value = e.message
   }
-  uploading.value = false
+}
+
+async function loadJellyfinItems(reset = true) {
+  if (!jellyfinConfigured.value) return
+  jellyfinLoading.value = true
+  jellyfinError.value = ''
+  const start = reset ? 0 : jellyfinItems.value.length
+  const params = new URLSearchParams({ search: jellyfinSearch.value.trim(), start: String(start), limit: '100' })
+  try {
+    const response = await fetch(`/api/jellyfin/items?${params}`)
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.detail || 'Could not load Jellyfin videos')
+    jellyfinItems.value = reset ? data.items : [...jellyfinItems.value, ...data.items]
+    jellyfinTotal.value = data.total
+  } catch (e) {
+    jellyfinError.value = e.message || 'Could not load Jellyfin videos'
+  } finally {
+    jellyfinLoading.value = false
+  }
+}
+
+async function loadJellyfinStatus() {
+  try {
+    const response = await fetch('/api/jellyfin/status')
+    if (!response.ok) throw new Error('Could not check Jellyfin configuration')
+    jellyfinConfigured.value = (await response.json()).configured
+    if (jellyfinConfigured.value && source.value === 'jellyfin') await loadJellyfinItems()
+  } catch (e) {
+    jellyfinError.value = e.message
+  }
 }
 
 async function del(m) {
@@ -464,6 +664,80 @@ function onMovieAdded() {
 function onMovieRemoved(m) {
   if (current.value?.name === m.name) back()
   loadMovies()
+}
+
+function onVisibilityChange() {
+  if (document.hidden) {
+    hiddenPlayback = source.value === 'youtube'
+      ? youtubeReady
+        ? {
+            source: 'youtube',
+            videoId: state.youtubeVideoId,
+            playing: youtubePlayer.getPlayerState() === 1 || playbackWasActive(state.youtubePlayback?.evt),
+            position: youtubePosition(),
+            rate: youtubePlayer.getPlaybackRate() || 1,
+            at: serverNow(),
+          }
+        : null
+      : video.value && current.value
+        ? {
+            source: current.value.source,
+            name: current.value.name,
+            id: current.value.id,
+            playing: !video.value.paused
+              || (state.moviePlayback?.evt?.source === current.value.source && playbackWasActive(state.moviePlayback.evt)),
+            position: video.value.currentTime,
+            rate: video.value.playbackRate,
+            at: serverNow(),
+          }
+        : null
+    return
+  }
+
+  const hidden = hiddenPlayback
+  hiddenPlayback = null
+  if (!hidden) return
+
+  if (hidden.source === 'youtube') {
+    if (source.value !== 'youtube' || hidden.videoId !== state.youtubeVideoId || !youtubeReady) return
+    const latest = state.youtubePlayback
+    if (latest?.ts > hidden.at) {
+      applyYoutubeEvent(latest)
+    } else if (hidden.playing) {
+      applyYoutubeEvent({
+        ts: hidden.at,
+        evt: { source: 'youtube', a: 'play', pos: hidden.position, rate: hidden.rate },
+      })
+    }
+    return
+  }
+
+  const v = video.value
+  if (!v || !current.value || current.value.source !== hidden.source) return
+  const sameItem = hidden.source === 'jellyfin'
+    ? current.value.id === hidden.id
+    : current.value.name === hidden.name
+  if (!sameItem) return
+  const latest = state.moviePlayback
+  if (latest?.ts > hidden.at) {
+    suppressUntil = Date.now() + 1500
+    applyEvt(latest, v, (action) => {
+      expectedVideoState = action
+    })
+  } else if (hidden.playing) {
+    suppressUntil = Date.now() + 1500
+    applyEvt({
+      ts: hidden.at,
+      evt: {
+        source: hidden.source,
+        a: 'play',
+        pos: hidden.position,
+        rate: hidden.rate,
+      },
+    }, v, (action) => {
+      expectedVideoState = action
+    })
+  }
 }
 
 watch(
@@ -485,16 +759,21 @@ watch(source, (nextSource) => {
     if (video.value && !video.value.paused) video.value.pause()
     nextTick(() => ensureYoutubePlayer().catch((e) => (youtubeError.value = e.message)))
   } else if (youtubeReady && youtubePlayer.getPlayerState() === 1) {
+    expectedYoutubeState = 2
     youtubePlayer.pauseVideo()
   }
+  if (nextSource === 'jellyfin') loadJellyfinItems()
 })
 
 onMounted(() => {
   loadMovies()
+  loadJellyfinStatus()
+  if (state.movieSelection?.source === 'jellyfin') receiveSelection(state.movieSelection)
   on('movie', onMovieMsg)
   on('movie_added', onMovieAdded)
   on('movie_removed', onMovieRemoved)
   youtubeMonitor = setInterval(monitorYoutubePlayback, 700)
+  document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
 onBeforeUnmount(() => {
@@ -503,6 +782,8 @@ onBeforeUnmount(() => {
   off('movie_removed', onMovieRemoved)
   clearTimeout(hideTimer)
   clearInterval(youtubeMonitor)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (uploading.value && !completingUpload.value) cancelUpload()
   youtubePlayer?.destroy()
   youtubePlayer = null
   youtubeReady = false
@@ -544,6 +825,16 @@ watch(
         >
           <SvgIcon name="film" :size="16" />
           Your videos
+        </button>
+        <button
+          class="source-tab"
+          type="button"
+          :class="{ active: source === 'jellyfin' }"
+          :aria-pressed="source === 'jellyfin'"
+          @click="source = 'jellyfin'"
+        >
+          <SvgIcon name="film" :size="16" />
+          Jellyfin
         </button>
       </div>
     </header>
@@ -621,6 +912,14 @@ watch(
         <input ref="fileEl" type="file" accept=".mp4,.m4v,.webm,.mkv" hidden @change="onPick" />
       </label>
       <p v-if="uploadError" class="err reveal" style="--d: 90ms">{{ uploadError }}</p>
+      <button
+        v-if="uploading && !completingUpload"
+        class="btn sm ghost cancel-upload"
+        type="button"
+        @click="cancelUpload"
+      >
+        Cancel upload
+      </button>
 
       <div v-if="movies.length" class="grid">
         <div
@@ -719,18 +1018,70 @@ watch(
       </div>
     </div>
     </section>
+
+    <section v-show="source === 'jellyfin'" class="library-section jellyfin-view">
+      <div v-if="!jellyfinConfigured" class="jellyfin-notice card">
+        <h2>Connect Jellyfin</h2>
+        <p class="sub">
+          Set <code>JELLYFIN_URL</code> and <code>JELLYFIN_API_KEY</code> on the Couch server to browse and stream your library.
+        </p>
+      </div>
+      <template v-else>
+        <form class="jellyfin-search card" @submit.prevent="loadJellyfinItems()">
+          <input
+            v-model="jellyfinSearch"
+            class="input"
+            type="search"
+            placeholder="Search Jellyfin"
+            aria-label="Search Jellyfin videos"
+          />
+          <button class="btn primary" type="submit" :disabled="jellyfinLoading">
+            {{ jellyfinLoading ? 'Searching…' : 'Search' }}
+          </button>
+        </form>
+        <p v-if="jellyfinError" class="err" role="alert">{{ jellyfinError }}</p>
+        <div v-if="jellyfinItems.length" class="grid">
+          <div v-for="item in jellyfinItems" :key="item.id" class="card mcard">
+            <span class="mthumb"><SvgIcon name="film" :size="26" /></span>
+            <div class="mmeta">
+              <b :title="item.name">{{ item.name }}</b>
+              <span>{{ [item.year, item.type].filter(Boolean).join(' · ') }}</span>
+            </div>
+            <div class="mactions">
+              <button class="btn sm primary" @click="play({ ...item, source: 'jellyfin' })">
+                <SvgIcon name="play" :size="15" />
+                Play
+              </button>
+            </div>
+          </div>
+        </div>
+        <div v-else-if="!jellyfinLoading && !jellyfinError" class="empty">
+          <SvgIcon name="film" :size="30" />
+          <p class="sub">No matching Jellyfin videos found.</p>
+        </div>
+        <button
+          v-if="jellyfinItems.length < jellyfinTotal"
+          class="btn ghost jellyfin-more"
+          type="button"
+          :disabled="jellyfinLoading"
+          @click="loadJellyfinItems(false)"
+        >
+          Load more
+        </button>
+      </template>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.movie { display: flex; flex-direction: column; gap: 24px; padding: clamp(18px, 3vw, 34px); }
+.movie { display: flex; min-width: 0; flex-direction: column; gap: 24px; padding: clamp(18px, 3vw, 34px); overflow-x: hidden; }
 .watch-head {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 20px;
 }
-.watch-title { display: flex; flex-direction: column; gap: 4px; }
+.watch-title { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .watch-kicker {
   color: var(--acc);
   font-size: 10px;
@@ -769,7 +1120,7 @@ watch(
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 .source-tab.active :deep(.ic) { color: var(--acc); }
-.youtube-view, .library-section { width: 100%; max-width: 1080px; margin: 0 auto; }
+.youtube-view, .library-section { width: 100%; max-width: 1080px; min-width: 0; margin: 0 auto; }
 .youtube-view { display: flex; flex-direction: column; gap: 16px; }
 .youtube-form {
   display: flex;
@@ -868,13 +1219,14 @@ watch(
 .drop:hover, .drop.over { border-color: var(--acc); background: var(--acc-soft); color: var(--acc-dark); }
 .drop.busy { pointer-events: none; }
 .drop b { color: var(--acc-dark); }
+.cancel-upload { align-self: flex-end; }
 
 .prog { display: flex; align-items: center; gap: 10px; width: 100%; max-width: 320px; }
 .prog-bar { height: 8px; background: var(--acc); border-radius: 6px; transition: width 0.2s ease; }
 .prog span { font-weight: 700; font-size: 13px; color: var(--acc-dark); min-width: 38px; }
 
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.mcard { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.mcard { display: flex; min-width: 0; align-items: center; gap: 12px; padding: 12px 14px; }
 .mthumb {
   width: 46px;
   height: 46px;
@@ -1011,6 +1363,12 @@ watch(
   color: #fff;
   padding: 7px 12px;
 }
+.jellyfin-view { display: flex; flex-direction: column; gap: 14px; }
+.jellyfin-notice { display: flex; flex-direction: column; gap: 8px; padding: 22px; }
+.jellyfin-notice code { color: var(--acc-dark); overflow-wrap: anywhere; }
+.jellyfin-search { display: flex; gap: 10px; padding: 14px; }
+.jellyfin-search .input { min-width: 0; background: #0d1016; }
+.jellyfin-more { align-self: center; }
 .spin { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -1018,7 +1376,7 @@ watch(
   .movie { gap: 18px; padding: 18px 14px; }
   .watch-head { align-items: flex-start; flex-direction: column; }
   .source-tabs { width: 100%; }
-  .source-tab { flex: 1; padding: 0 8px; }
+  .source-tab { min-width: 0; flex: 1; padding: 0 6px; gap: 5px; font-size: 11px; }
   .youtube-form { padding: 14px; }
   .youtube-input-row { flex-direction: column; }
   .share-video { width: 100%; min-height: 44px; }
@@ -1029,5 +1387,9 @@ watch(
   .player { border-radius: 12px; }
   .pip { width: 116px; top: 10px; right: 10px; }
   .buff-badge { bottom: 74px; left: 10px; right: 10px; justify-content: center; }
+  .jellyfin-search { padding: 10px; }
+  .jellyfin-search .btn { padding: 0 12px; }
+  .ctrlrow { gap: 8px; }
+  .time { font-size: 11px; }
 }
 </style>

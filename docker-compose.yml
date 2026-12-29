@@ -6,6 +6,8 @@ services:
       - "4459:4459"
     environment:
       - SAN_IP=192.168.1.2
+      - JELLYFIN_URL=${JELLYFIN_URL:-}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
     volumes:
       - ./data:/data
     restart: unless-stopped
