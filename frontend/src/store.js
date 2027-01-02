@@ -10,10 +10,7 @@ export const state = reactive({
   partner: null,
   partnerConnected: false,
   rtcState: 'new',
-  iceState: 'new',
-  signalingState: 'stable',
   remoteStream: null,
-  remoteTrackCount: 0,
   youtubeVideoId: '',
   youtubePlayback: null,
   movieSelection: null,
@@ -101,10 +98,7 @@ export function reset() {
   state.partnerConnected = false
   state.remoteStream = null
   state.rtcState = 'new'
-  state.iceState = 'new'
-  state.signalingState = 'stable'
   state.chat = []
-  state.remoteTrackCount = 0
   state.youtubeVideoId = ''
   state.youtubePlayback = null
   state.movieSelection = null
@@ -147,9 +141,6 @@ net.onmessage = (m) => {
       state.chat.push(m)
       if (m.from !== state.me?.id && state.tab !== 'chat') state.unread++
       emit('chat', m)
-      break
-    case 'signal':
-      emit('signal', m)
       break
     case 'movie':
       if (m.evt?.source === 'youtube') {

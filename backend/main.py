@@ -1,14 +1,17 @@
 import asyncio
+import os
 import re
 import time
 import uuid
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from livekit import api
 
 try:
     from . import jellyfin, movies
@@ -57,6 +60,40 @@ async def revalidate_app_shell(request: Request, call_next):
 @app.post("/api/room")
 async def create_room():
     return {"code": manager.create()}
+
+
+@app.post("/api/room/{code}/livekit-token")
+async def create_livekit_token(code: str, member_id: str = Body(embed=True)):
+    livekit_url = os.environ.get("LIVEKIT_URL", "").strip()
+    api_key = os.environ.get("LIVEKIT_API_KEY", "").strip()
+    api_secret = os.environ.get("LIVEKIT_API_SECRET", "").strip()
+    if not livekit_url.startswith(("ws://", "wss://")) or not api_key or not api_secret:
+        raise HTTPException(503, "LiveKit is not configured on this server")
+
+    code = code.upper()
+    room = manager.get(code)
+    if not room:
+        raise HTTPException(404, "Room not found")
+    member = room["members"].get(member_id)
+    if not member:
+        raise HTTPException(403, "Join the Couch room before requesting a video token")
+
+    token = (
+        api.AccessToken(api_key, api_secret)
+        .with_identity(member["id"])
+        .with_ttl(timedelta(hours=6))
+        .with_grants(
+            api.VideoGrants(
+                room_join=True,
+                room=code,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=False,
+            )
+        )
+        .to_jwt()
+    )
+    return {"url": livekit_url, "token": token}
 
 
 @app.get("/api/room/{code}/movies")
@@ -295,11 +332,9 @@ async def ws_endpoint(ws: WebSocket, code: str):
             t = raw.get("type")
             if t == "ping":
                 await ws.send_json({"type": "pong", "ts": int(time.time() * 1000)})
-            elif t in ("signal", "chat", "movie", "game"):
+            elif t in ("chat", "movie", "game"):
                 out = {"type": t, "from": member["id"], "name": member["name"]}
-                if t == "signal":
-                    out["data"] = raw.get("data")
-                elif t == "chat":
+                if t == "chat":
                     out["text"] = (raw.get("text") or "")[:2000]
                     out["ts"] = int(time.time() * 1000)
                 elif t == "movie":

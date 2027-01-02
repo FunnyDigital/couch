@@ -1,4 +1,4 @@
-FROM node:20-alpine AS fe
+FROM node:22-alpine AS fe
 WORKDIR /fe
 COPY frontend/package.json ./
 RUN npm install --no-audit --no-fund

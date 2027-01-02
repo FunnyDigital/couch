@@ -1,170 +1,227 @@
-import { state, emit, on, send } from './store.js'
+import {
+  Room,
+  RoomEvent,
+  Track,
+  VideoPreset,
+  VideoPresets,
+  VideoQuality,
+} from 'livekit-client'
+import { state } from './store.js'
 
-let pc = null
-let localStream = null
-let making = false
-let pendingSignals = []
-let pendingIce = []
+const qualityLevels = {
+  low: VideoQuality.LOW,
+  medium: VideoQuality.MEDIUM,
+  high: VideoQuality.HIGH,
+}
 
-const ICE = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
-]
+let room = null
+let remoteTracks = new Map()
+const additionalRemoteVideoElements = new Set()
+let localVideoElement = null
+let remoteVideoElement = null
+
+async function requestToken() {
+  const response = await fetch(`/api/room/${encodeURIComponent(state.code)}/livekit-token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ member_id: state.me?.id }),
+  })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.detail || 'Could not get a video call token')
+  if (!data.url || !data.token) throw new Error('The video call server returned an invalid response')
+  return data
+}
+
+function setRemoteStream(activeRoom) {
+  if (room !== activeRoom) return
+  const tracks = [...remoteTracks.values()]
+  const stream = new MediaStream(tracks.map((track) => track.mediaStreamTrack))
+  state.remoteStream = stream.getTracks().length ? stream : null
+  const videoTrack = tracks.find((track) => track.kind === Track.Kind.Video)
+  const elements = [remoteVideoElement, ...additionalRemoteVideoElements].filter(Boolean)
+  for (const element of elements) {
+    if (videoTrack) videoTrack.attach(element)
+    element.srcObject = state.remoteStream
+    if (state.remoteStream) {
+      element.play().catch((error) => {
+        console.error('Unable to play the remote LiveKit stream', error)
+      })
+    }
+  }
+}
+
+function setLocalPreview(activeRoom) {
+  if (room !== activeRoom) return
+  const publication = activeRoom.localParticipant.getTrackPublication(Track.Source.Camera)
+  const track = publication?.videoTrack
+  if (!track || !localVideoElement) return
+  track.attach(localVideoElement)
+}
+
+function clearCallState() {
+  remoteTracks = new Map()
+  if (localVideoElement) localVideoElement.srcObject = null
+  if (remoteVideoElement) remoteVideoElement.srcObject = null
+  localVideoElement = null
+  remoteVideoElement = null
+  state.remoteStream = null
+  state.rtcState = 'new'
+}
 
 async function start(localEl, remoteEl) {
-  stop(true)
-  if (!navigator.mediaDevices?.getUserMedia) return { ok: false, reason: 'unsupported' }
+  stop()
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return { ok: false, reason: 'unsupported' }
+  }
+  if (!state.code || !state.me?.id) {
+    return { ok: false, reason: 'room' }
+  }
+
+  state.rtcState = 'connecting'
+  let credentials
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: {
-        width: { ideal: 1920 },
-        height: { ideal: 1080 },
-        frameRate: { ideal: 30, max: 30 },
-        facingMode: 'user',
-      },
+    credentials = await requestToken()
+  } catch (error) {
+    state.rtcState = 'failed'
+    return { ok: false, reason: 'token', message: error.message }
+  }
+
+  localVideoElement = localEl
+  remoteVideoElement = remoteEl
+  const activeRoom = new Room({
+    adaptiveStream: true,
+    dynacast: true,
+    videoCaptureDefaults: {
+      resolution: VideoPresets.h720.resolution,
+      facingMode: 'user',
+      frameRate: 30,
+    },
+    publishDefaults: {
+      simulcast: true,
+      degradationPreference: 'maintain-framerate',
+      videoEncoding: { maxBitrate: 1_500_000, maxFramerate: 30 },
+      videoSimulcastLayers: [
+        new VideoPreset(320, 180, 150_000, 15),
+        new VideoPreset(640, 360, 500_000, 24),
+      ],
+    },
+  })
+  room = activeRoom
+  activeRoom.on(RoomEvent.ConnectionStateChanged, (connectionState) => {
+    if (room === activeRoom) state.rtcState = connectionState
+  })
+  activeRoom.on(RoomEvent.TrackSubscribed, (track) => {
+    if (track.kind !== Track.Kind.Audio && track.kind !== Track.Kind.Video) return
+    remoteTracks.set(track.mediaStreamTrack.id, track)
+    setRemoteStream(activeRoom)
+  })
+  activeRoom.on(RoomEvent.TrackUnsubscribed, (track) => {
+    remoteTracks.delete(track.mediaStreamTrack.id)
+    if (track.kind === Track.Kind.Video) {
+      if (remoteVideoElement) track.detach(remoteVideoElement)
+      for (const element of additionalRemoteVideoElements) track.detach(element)
+    }
+    setRemoteStream(activeRoom)
+  })
+  activeRoom.on(RoomEvent.Disconnected, () => {
+    if (room !== activeRoom) return
+    clearCallState()
+    state.rtcState = 'disconnected'
+  })
+
+  try {
+    await activeRoom.connect(credentials.url, credentials.token)
+  } catch (error) {
+    stop()
+    state.rtcState = 'failed'
+    return { ok: false, reason: 'connect', message: error.message }
+  }
+
+  try {
+    await activeRoom.localParticipant.enableCameraAndMicrophone()
+    setLocalPreview(activeRoom)
+    return { ok: true }
+  } catch (error) {
+    stop()
+    state.rtcState = 'failed'
+    return { ok: false, reason: 'media', message: error.message }
+  }
+}
+
+function setQuality(level) {
+  const publication = room?.localParticipant.getTrackPublication(Track.Source.Camera)
+  const quality = qualityLevels[level]
+  if (publication?.videoTrack && quality !== undefined) {
+    publication.videoTrack.setPublishingQuality(quality)
+  }
+}
+
+function attachRemoteVideo(element) {
+  if (!element) return
+  additionalRemoteVideoElements.add(element)
+  const track = [...remoteTracks.values()].find((remoteTrack) => remoteTrack.kind === Track.Kind.Video)
+  if (track) track.attach(element)
+  element.srcObject = state.remoteStream
+  if (state.remoteStream) {
+    element.play().catch((error) => {
+      console.error('Unable to play the remote LiveKit stream', error)
     })
-  } catch {
-    return { ok: false, reason: 'denied' }
   }
-  localEl.srcObject = localStream
-  createPC(localEl, remoteEl)
-  return { ok: true }
 }
 
-function createPC(localEl, remoteEl) {
-  if (pc) return
-  pc = new RTCPeerConnection({ iceServers: ICE })
-  const peer = pc
-  const incomingStream = new MediaStream()
-  for (const t of localStream.getTracks()) pc.addTrack(t, localStream)
-  pc.onicecandidate = (e) => e.candidate && send({ type: 'signal', data: { ice: e.candidate } })
-  pc.ontrack = (e) => {
-    if (peer !== pc) return
-    if (!incomingStream.getTracks().some((track) => track.id === e.track.id)) {
-      incomingStream.addTrack(e.track)
-    }
-    state.remoteTrackCount = incomingStream.getTracks().length
-    state.remoteStream = incomingStream
-    remoteEl.srcObject = incomingStream
-    remoteEl.play().catch(() => {})
+function detachRemoteVideo(element) {
+  if (!element) return
+  additionalRemoteVideoElements.delete(element)
+  for (const track of remoteTracks.values()) {
+    if (track.kind === Track.Kind.Video) track.detach(element)
   }
-  pc.onconnectionstatechange = () => {
-    state.rtcState = pc?.connectionState || 'new'
-    emit('rtc', state.rtcState)
-  }
-  pc.oniceconnectionstatechange = () => {
-    state.iceState = pc?.iceConnectionState || 'new'
-  }
-  pc.onsignalingstatechange = () => {
-    state.signalingState = pc?.signalingState || 'stable'
-  }
-  state.rtcState = 'new'
-  state.iceState = pc.iceConnectionState
-  state.signalingState = pc.signalingState
-  const signals = pendingSignals
-  pendingSignals = []
-  for (const signal of signals) handleSignal(signal)
-  if (state.partnerConnected && state.me?.creator) negotiate()
+  element.srcObject = null
 }
 
-async function negotiate(type = 'offer') {
-  if (!pc || making) return
-  making = true
+async function toggleMic(enabled) {
+  if (!room) return
   try {
-    const description = type === 'answer' ? await pc.createAnswer() : await pc.createOffer()
-    await pc.setLocalDescription(description)
-    send({ type: 'signal', data: { desc: pc.localDescription } })
-  } catch (e) {
-    console.error(`WebRTC ${type} negotiation failed`, e)
-  } finally {
-    making = false
+    await room.localParticipant.setMicrophoneEnabled(enabled)
+  } catch (error) {
+    console.error('Unable to update LiveKit microphone state', error)
+    throw error
   }
 }
 
-function handleSignal({ data }) {
-  if (!data) return
-  if (!pc) {
-    pendingSignals.push({ data })
-    return
-  }
-  const peer = pc
-  if (data.desc) {
-    peer.setRemoteDescription(data.desc)
-      .then(async () => {
-        if (peer !== pc) return
-        const candidates = pendingIce
-        pendingIce = []
-        for (const candidate of candidates) {
-          try {
-            await peer.addIceCandidate(candidate)
-          } catch (e) {
-            console.error('WebRTC ICE candidate failed', e)
-          }
-        }
-        if (data.desc.type === 'offer') return negotiate('answer')
-      })
-      .catch((e) => console.error('WebRTC remote description failed', e))
-  } else if (data.ice) {
-    if (!peer.remoteDescription) {
-      pendingIce.push(data.ice)
-      return
-    }
-    peer.addIceCandidate(data.ice).catch((e) => console.error('WebRTC ICE candidate failed', e))
+async function toggleCam(enabled) {
+  if (!room) return
+  try {
+    await room.localParticipant.setCameraEnabled(enabled)
+    setLocalPreview(room)
+  } catch (error) {
+    console.error('Unable to update LiveKit camera state', error)
+    throw error
   }
 }
 
-function handlePartnerJoin() {
-  if (pc && state.me?.creator) negotiate()
-}
-
-async function setBitrate(mbps) {
-  if (!pc) return
-  const cap = Math.round(mbps * 1e6)
-  for (const s of pc.getSenders()) {
-    if (s.track?.kind !== 'video') continue
-    const p = s.getParameters()
-    if (p.encodings && p.encodings.length) {
-      p.encodings[0].maxBitrate = cap
-      try {
-        await s.setParameters(p)
-      } catch (e) {
-        console.error('Unable to update WebRTC video bitrate', e)
-      }
+function stop() {
+  const activeRoom = room
+  room = null
+  for (const element of additionalRemoteVideoElements) {
+    for (const track of remoteTracks.values()) {
+      if (track.kind === Track.Kind.Video) track.detach(element)
     }
   }
-}
-
-function toggleMic(on) {
-  localStream?.getAudioTracks().forEach((t) => (t.enabled = on))
-}
-
-function toggleCam(on) {
-  localStream?.getVideoTracks().forEach((t) => (t.enabled = on))
-}
-
-function stop(preservePendingSignals = false) {
-  if (pc) {
-    pc.onconnectionstatechange = null
-    pc.oniceconnectionstatechange = null
-    pc.onsignalingstatechange = null
-    pc.ontrack = null
-    pc.onicecandidate = null
-    pc.close()
-    pc = null
+  additionalRemoteVideoElements.clear()
+  clearCallState()
+  if (activeRoom) {
+    activeRoom.disconnect(true).catch((error) => {
+      console.error('Unable to disconnect from LiveKit room', error)
+    })
   }
-  localStream?.getTracks().forEach((t) => t.stop())
-  localStream = null
-  pendingIce = []
-  if (!preservePendingSignals) pendingSignals = []
-  state.remoteStream = null
-  state.remoteTrackCount = 0
-  state.rtcState = 'new'
-  state.iceState = 'new'
-  state.signalingState = 'stable'
 }
 
-on('signal', handleSignal)
-on('partner_join', handlePartnerJoin)
-
-export default { start, stop, setBitrate, toggleMic, toggleCam }
+export default {
+  start,
+  stop,
+  setQuality,
+  toggleMic,
+  toggleCam,
+  attachRemoteVideo,
+  detachRemoteVideo,
+}

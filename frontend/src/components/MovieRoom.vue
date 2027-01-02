@@ -1,9 +1,19 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import {
+  ref,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  onActivated,
+  onDeactivated,
+  nextTick,
+  watch,
+} from 'vue'
 import { state, on, off, serverNow } from '../store.js'
 import { applyEvt, sendEvt } from '../sync.js'
 import SvgIcon from '../icons.js'
 import { makeDraggable } from '../drag.js'
+import webrtc from '../webrtc.js'
 
 const RATES = [1, 1.25, 1.5, 2]
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/
@@ -15,6 +25,7 @@ const youtubeInput = ref('')
 const youtubeError = ref('')
 const youtubeFrame = ref(null)
 const video = ref(null)
+const remoteVideo = ref(null)
 const wrap = ref(null)
 const pipEl = ref(null)
 const fileEl = ref(null)
@@ -48,12 +59,34 @@ let previousYoutubeState = -1
 let youtubeApiPromise = null
 
 const pipActive = computed(() => state.remoteStream && state.partnerConnected)
+let attachedMovieVideo = null
 let uploadController = null
 let activeUploadId = ''
 let uploadCancelled = false
 let expectedVideoState = ''
 let expectedYoutubeState = null
 let hiddenPlayback = null
+
+function syncRemoteVideo() {
+  if (state.tab !== 'movie' || !pipActive.value) {
+    if (attachedMovieVideo) {
+      webrtc.detachRemoteVideo(attachedMovieVideo)
+      attachedMovieVideo = null
+    }
+    return
+  }
+
+  nextTick(() => {
+    if (state.tab !== 'movie' || !pipActive.value) return
+    const element = remoteVideo.value
+    if (attachedMovieVideo === element) return
+    if (attachedMovieVideo) webrtc.detachRemoteVideo(attachedMovieVideo)
+    attachedMovieVideo = element
+    webrtc.attachRemoteVideo(element)
+  })
+}
+
+watch([pipActive, () => state.tab], syncRemoteVideo)
 
 function suppressed() {
   return Date.now() < suppressUntil
@@ -776,7 +809,20 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
 })
 
+onActivated(syncRemoteVideo)
+
+onDeactivated(() => {
+  if (attachedMovieVideo) {
+    webrtc.detachRemoteVideo(attachedMovieVideo)
+    attachedMovieVideo = null
+  }
+})
+
 onBeforeUnmount(() => {
+  if (attachedMovieVideo) {
+    webrtc.detachRemoteVideo(attachedMovieVideo)
+    attachedMovieVideo = null
+  }
   off('movie', onMovieMsg)
   off('movie_added', onMovieAdded)
   off('movie_removed', onMovieRemoved)
@@ -873,7 +919,7 @@ watch(
         <div class="youtube-stage">
           <div ref="youtubeFrame" class="youtube-frame"></div>
           <div v-if="pipActive" ref="pipEl" class="pip">
-            <video :srcObject="state.remoteStream" autoplay playsinline class="pip-video" :muted="state.tab !== 'movie'" />
+            <video ref="remoteVideo" autoplay playsinline class="pip-video" :muted="state.tab !== 'movie'" />
             <span class="pip-name">{{ state.partner?.name }}</span>
           </div>
         </div>
@@ -970,7 +1016,7 @@ watch(
       ></video>
 
       <div v-if="pipActive" ref="pipEl" class="pip">
-        <video :srcObject="state.remoteStream" autoplay playsinline class="pip-video" :muted="state.tab !== 'movie'" />
+        <video ref="remoteVideo" autoplay playsinline class="pip-video" :muted="state.tab !== 'movie'" />
         <span class="pip-name">{{ state.partner?.name }}</span>
       </div>
 

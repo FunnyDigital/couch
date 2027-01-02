@@ -8,6 +8,44 @@ services:
       - SAN_IP=192.168.1.2
       - JELLYFIN_URL=${JELLYFIN_URL:-}
       - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:-}
+      - LIVEKIT_URL=wss://${LIVEKIT_DOMAIN:?Set LIVEKIT_DOMAIN in .env}
+      - LIVEKIT_API_KEY=${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}
+      - LIVEKIT_API_SECRET=${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
     volumes:
       - ./data:/data
+    restart: unless-stopped
+
+  livekit:
+    image: livekit/livekit-server:latest
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        log_level: info
+        rtc:
+          tcp_port: 7881
+          port_range_start: 50000
+          port_range_end: 50100
+          use_external_ip: true
+        keys:
+          ${LIVEKIT_API_KEY:?Set LIVEKIT_API_KEY in .env}: ${LIVEKIT_API_SECRET:?Set LIVEKIT_API_SECRET in .env}
+    ports:
+      - "7881:7881/tcp"
+      - "50000-50100:50000-50100/udp"
+    restart: unless-stopped
+
+  livekit-proxy:
+    image: caddy:2-alpine
+    command:
+      - caddy
+      - reverse-proxy
+      - --from
+      - ${LIVEKIT_DOMAIN:?Set LIVEKIT_DOMAIN in .env}
+      - --to
+      - livekit:7880
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./data/caddy:/data
+      - ./data/caddy-config:/config
     restart: unless-stopped

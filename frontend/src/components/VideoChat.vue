@@ -10,7 +10,7 @@ const remoteEl = ref(null)
 const pipEl = ref(null)
 const camOn = ref(true)
 const micOn = ref(true)
-const quality = ref(2.5)
+const quality = ref('medium')
 const camError = ref('')
 const copied = ref(false)
 
@@ -19,7 +19,9 @@ const rtcLabel = computed(() => {
     {
       connecting: 'Connecting',
       connected: 'Connected',
-      disconnected: 'Reconnecting',
+      reconnecting: 'Reconnecting',
+      signalReconnecting: 'Reconnecting',
+      disconnected: 'Disconnected',
       failed: 'Connection lost',
     }[state.rtcState] || 'Starting'
   )
@@ -29,12 +31,15 @@ async function init() {
   if (!localEl.value || !remoteEl.value) return
   const r = await webrtc.start(localEl.value, remoteEl.value)
   if (!r.ok) {
-    camError.value =
-      r.reason === 'denied'
-        ? 'Camera or mic was blocked in your browser. Allow them and rejoin, or use text chat.'
-        : 'This browser does not support video calls.'
+    camError.value = {
+      unsupported: 'This browser does not support video calls.',
+      room: 'Rejoin the room before starting a video call.',
+      token: r.message || 'Could not authorize the video call.',
+      connect: r.message || 'Could not connect to the video call server.',
+      media: 'Camera or mic access failed. Check browser permissions and try again.',
+    }[r.reason] || 'Could not start the video call.'
   } else {
-    webrtc.setBitrate(quality.value)
+    webrtc.setQuality(quality.value)
   }
 }
 
@@ -51,7 +56,27 @@ async function copyCode() {
 }
 
 function changeQuality() {
-  webrtc.setBitrate(Number(quality.value))
+  webrtc.setQuality(quality.value)
+}
+
+async function toggleMic() {
+  const enabled = !micOn.value
+  try {
+    await webrtc.toggleMic(enabled)
+    micOn.value = enabled
+  } catch {
+    camError.value = 'Could not change the microphone state.'
+  }
+}
+
+async function toggleCam() {
+  const enabled = !camOn.value
+  try {
+    await webrtc.toggleCam(enabled)
+    camOn.value = enabled
+  } catch {
+    camError.value = 'Could not change the camera state.'
+  }
 }
 
 onMounted(async () => {
@@ -92,10 +117,7 @@ onBeforeUnmount(() => {
       <div v-else-if="!state.remoteStream" class="connecting">
         <SvgIcon name="loader" :size="26" class="spin" />
         <span>{{ rtcLabel }}…</span>
-        <small class="rtc-debug">
-          Connection {{ state.rtcState }} · ICE {{ state.iceState }} · SDP {{ state.signalingState }}
-          · Tracks {{ state.remoteTrackCount }}
-        </small>
+        <small class="rtc-debug">{{ rtcLabel }} to the video call server</small>
       </div>
 
       <div ref="pipEl" class="pip">
@@ -110,7 +132,7 @@ onBeforeUnmount(() => {
           class="icon-btn"
           :class="micOn ? 'on' : 'off'"
           :title="micOn ? 'Mute mic' : 'Unmute mic'"
-          @click="micOn = !micOn; webrtc.toggleMic(micOn)"
+          @click="toggleMic"
         >
           <SvgIcon :name="micOn ? 'mic' : 'mic-off'" :size="20" />
         </button>
@@ -118,16 +140,16 @@ onBeforeUnmount(() => {
           class="icon-btn"
           :class="camOn ? 'on' : 'off'"
           :title="camOn ? 'Turn camera off' : 'Turn camera on'"
-          @click="camOn = !camOn; webrtc.toggleCam(camOn)"
+          @click="toggleCam"
         >
           <SvgIcon :name="camOn ? 'video' : 'video-off'" :size="20" />
         </button>
         <label class="quality" title="Video quality — lower it if the call stutters">
           <SvgIcon name="wifi" :size="17" />
           <select v-model="quality" @change="changeQuality">
-            <option :value="0.8">Data saver</option>
-            <option :value="2.5">Balanced</option>
-            <option :value="4">HD</option>
+            <option value="low">Data saver</option>
+            <option value="medium">Balanced</option>
+            <option value="high">HD</option>
           </select>
         </label>
         <span class="badge gray" v-if="state.partnerConnected">{{ rtcLabel }}</span>
